@@ -1,0 +1,35 @@
+id: cencosud_comprobante_recepcion
+nombre: Comprobante Recepción Cencosud
+cliente: Cencosud
+documento_de_recepcion: true
+rotaciones_esperadas: [0]
+hojas_max: 2
+
+identificar:
+  alguna: ["comprobante recepcion", "no valido como factura", "tipo y nro c", "numero de o/c",
+           "imp. internos", "domicilio legal", "fecha inicio actividades", "45781-industrias"]
+  minimo: 2
+
+campos:
+  # "Tipo y Nro Comp: Factura A:001200031304" (a veces "Remito R:001200020790")
+  factura_ref:
+    regex: 'Nro\s*C[oa]mp\s*:?\s*(?:Factura\s*A|Remito\s*R|[A-Za-z]+\s*[A-Z])\s*:?\s*([0-9OoSIl]{8,13})'
+    formato: comprobante
+    digitos: 12           # 0012 + 8 dígitos (si no coincide, se relee con otra imagen)
+  numero_propio:
+    regex: 'N[°ºo0O]?\s*:\s*(\d{4}-\d{9})'
+  hoja:
+    regex: 'Hoja\s*:?\s*(\d)\s*/\s*(\d)'
+  fecha_doc:
+    regex: 'Fecha\s*:\s*(\d{2}/\d{2}/\d{4})'
+    formato: fecha
+
+# El N° propio también viene en un código de barras CODE128.
+codigo_barras: numero_propio
+
+vincular:
+  - por: factura_ref
+  - por: hermana          # otra hoja con el mismo N° propio
+  - por: orden_escaneo
+    motivo_ilegible: "El comprobante de recepción está ilegible: se asoció por orden de escaneo, hay que confirmarlo."
+    motivo_distinto: "Cencosud anotó otro número de factura en el comprobante de recepción {numero_propio} ({ref})."

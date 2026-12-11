@@ -1,0 +1,34 @@
+id: cencosud_parte_recepcion
+nombre: Parte de Recepción del Proveedor
+cliente: Cencosud
+documento_de_recepcion: true
+rotaciones_esperadas: [90, 270]
+hojas_max: 1
+
+identificar:
+  # Al menos "minimo" de estas frases (el OCR a veces rompe alguna).
+  alguna: ["parte de recep", "scanning parte", "cc receptor", "nro. documento", "fecha documento",
+           "recepcionista", "total parte", "modulo: sgl", "fecha contable"]
+  minimo: 2
+
+campos:
+  factura_ref:
+    regex: 'Nro\.?\s*Documento\s*:?\s*([0-9OoSIl]{8,13})'
+    formato: comprobante
+    digitos: 10           # 12 + 8 dígitos (si no coincide, se relee con otra imagen)
+  fecha_doc:
+    regex: 'Fecha\s*Documento\s*:?\s*(\d{1,2}/\d{1,2}/\d{4})'
+    formato: fecha
+  sucursal:
+    regex: 'CC\s*Receptor\s*:?\s*(\d{3,4})\s*-\s*([^\n|]+?)\s+Proveedor'
+  numero_propio:
+    regex: 'Scanning\s*Parte\s*:?\s*(\d{2}-\d{4}-\d{8})'
+  # Respaldo: el número del pie (código de barras impreso), p. ej. "15-0235-10142652"
+  numero_pie:
+    regex: '\b(15-\d{4}-\d{8})\b'
+
+vincular:
+  - por: factura_ref
+  - por: orden_escaneo
+    motivo_ilegible: "El parte de recepción está ilegible: se asoció por orden de escaneo (y sucursal), hay que confirmarlo."
+    motivo_distinto: "Cencosud anotó otro número de factura en el parte de recepción ({ref})."

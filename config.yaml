@@ -1,0 +1,38 @@
+# Configuración general del clasificador.
+# Las rutas pueden ser relativas a este archivo o absolutas (en Windows, usar barras / o \\).
+
+emisor:
+  razon_social: Industrias Alimenticias Song S.A.
+  cuit: "30655587620"
+  puntos_de_venta: [12]
+
+# Nombre de cada cliente según el CUIT que trae el QR de la factura (más confiable que el OCR).
+# Más adelante se puede completar desde un listado exportado de Tango.
+clientes:
+  "30590360763": CENCOSUD S.A.
+
+# Carpeta con los YAML del catálogo de documentos (uno por tipo).
+catalogo: catalogo
+
+# Rasterizado y lectura
+dpi: 300
+dpi_reintento: 400
+procesos: 4                # páginas que se analizan en paralelo
+tesseract_cmd: ""          # en Windows, p. ej.: C:/Program Files/Tesseract-OCR/tesseract.exe
+idioma_ocr: spa
+
+# Pistas que da el nombre de la subcarpeta de entrada. NO se usan para clasificar:
+# solo generan avisos cuando el contenido contradice lo que dice la carpeta.
+pistas_carpeta:
+  con_documentos: '(?i)\bcon\b.*(parte|comprobante|documento)'
+  sin_documentos: '(?i)\bsin\b.*(parte|comprobante|documento)'
+
+# Si el cliente anotó el número de factura con un dígito de menos (p. ej. "120004301"
+# en vez de "1200044301") y el documento está escaneado justo después de esa factura,
+# se asocia sin mandarla a Otros, pero queda anotado en el índice y en el LEEME.
+# Poner en false para mandar esos casos a Otros.
+tolerar_digito_faltante: true
+
+# IA de visión para casos difíciles (etapa futura). Desactivada.
+ia:
+  habilitada: false

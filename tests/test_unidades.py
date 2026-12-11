@@ -1,0 +1,181 @@
+"""Pruebas rápidas: no necesitan escaneos ni Tesseract."""
+import base64
+import json
+
+import pymupdf
+import pytest
+
+from clasificador.agrupar import _falta_un_digito, agrupar
+from clasificador.catalogo import cargar_catalogo, clasificar, normalizar_comprobante
+from clasificador.config import RAIZ
+from clasificador.exportar import nombre_libre
+from clasificador.modelos import Pagina
+from clasificador.qr import decodificar_url_arca
+
+PISTAS = {"con_documentos": r"(?i)\bcon\b.*parte", "sin_documentos": r"(?i)\bsin\b.*parte"}
+
+
+@pytest.fixture(scope="module")
+def tipos():
+    return cargar_catalogo(RAIZ / "catalogo")
+
+
+# ------------------------------------------------------------------ QR
+
+def _url(d: dict, dominio="afip") -> str:
+    return f"https://www.{dominio}.gob.ar/fe/qr/?p=" + base64.b64encode(json.dumps(d).encode()).decode()
+
+
+def test_qr_arca_decodifica():
+    d = {"ver": 1, "fecha": "2026-01-15", "cuit": 30655587620, "ptoVta": 12, "tipoCmp": 1,
+         "nroCmp": 16380, "importe": 1234.5, "moneda": "PES", "ctz": 1, "tipoDocRec": 80,
+         "nroDocRec": 30590360763, "tipoCodAut": "E", "codAut": 76123456789012}
+    for dominio in ("afip", "arca"):
+        q = decodificar_url_arca(_url(d, dominio))
+        assert (q.pto_vta, q.nro_cmp, q.tipo_cmp, q.fecha) == (12, 16380, 1, "2026-01-15")
+        assert q.nro_doc_rec == "30590360763"
+
+
+def test_qr_que_no_es_de_arca():
+    assert decodificar_url_arca("https://example.com/fe/qr/?p=eyJ9") is None
+    assert decodificar_url_arca("0217-001834381") is None
+    assert decodificar_url_arca("https://www.afip.gob.ar/fe/qr/?p=no-es-base64!!") is None
+
+
+# ------------------------------------------------------------------ números
+
+@pytest.mark.parametrize("crudo,esperado", [
+    ("1200016380", "0012-00016380"),          # parte de recepción
+    ("12300036899", "0012-00036899"),         # OCR agregó un dígito al punto de venta
+    ("1800039029", "0012-00039029"),          # OCR cambió el punto de venta
+    ("001200031304", "0012-00031304"),        # comprobante de recepción
+    ("0012 - 00036026", "0012-00036026"),     # RECADV
+    ("0120 - 00038638", "0012-00038638"),
+    ("0001200046153", "0012-00046153"),       # "FAC A0001200046153" de una nota de crédito
+    ("09012-00035190", "0012-00035190"),      # Comp Nro. leído por OCR
+    ("0O12-0OO45118", "0012-00045118"),       # letras O en lugar de ceros
+])
+def test_normalizar_comprobante(crudo, esperado):
+    assert normalizar_comprobante(crudo, [12]) == esperado
+
+
+def test_falta_un_digito():
+    assert _falta_un_digito("120004301", "0012-00044301")
+    assert not _falta_un_digito("1200031304", "0012-00031404")  # número cambiado: no es lo mismo
+    assert not _falta_un_digito("1200044301", "0012-00044301")
+    assert not _falta_un_digito(None, "0012-00044301")
+
+
+# ------------------------------------------------------------------ clasificación
+
+def test_clasificar_documentos_cencosud(tipos):
+    parte = ("Empresa: Cencosud S.A. Parte de Recepción del Proveedor Scanning Parte: 15-5231-00119627\n"
+             "CC Receptor: 5231 - Jumbo Almagro Proveedor: 4578 - Industrias alimenticias song S.a.\n"
+             "Nro. Documento: 1200016380\nFecha Documento: 15/1/2026")
+    assert clasificar(parte, tipos).id == "cencosud_parte_recepcion"
+    recadv = "Aviso Recepción de Mercadería (RECADV)\nDOCUMENTOS DE REFERENCIA\nFACTURA N*: 0012 - 00021438"
+    assert clasificar(recadv, tipos).id == "cencosud_recadv"
+    comp = "DOCUMENTO NO VALIDO COMO FACTURA\nCOMPROBANTE RECEPCION\nTipo y Nro Comp: Factura A:001200031304"
+    assert clasificar(comp, tipos).id == "cencosud_comprobante_recepcion"
+    factura = "FACTURA\nComp Nro.: 00012-00035190\nIndustrias Alimenticias Song S.A."
+    assert clasificar(factura, tipos).id == "comprobante_propio"
+    assert clasificar("texto cualquiera sin nada conocido", tipos) is None
+
+
+# ------------------------------------------------------------------ agrupación
+
+def _fac(archivo, numero, copia="DUPLICADO", carpeta="Con parte de recepcion"):
+    return Pagina(archivo=archivo, pagina=0, hash=archivo, carpeta=carpeta, tipo="comprobante_propio",
+                  propio=True, tipo_cmp=1, numero=numero, copia=copia, tipo_nombre="Factura A")
+
+
+def _doc(archivo, tipo, ref=None, crudo=None, n_propio=None, carpeta="Con parte de recepcion"):
+    return Pagina(archivo=archivo, pagina=0, hash=archivo, carpeta=carpeta, tipo=tipo, tipo_nombre=tipo,
+                  documento_de_recepcion=True, factura_ref=ref, ref_crudo=crudo or ref, numero_propio=n_propio)
+
+
+def test_agrupar_casos_de_la_muestra(tipos):
+    P, C, R = "cencosud_parte_recepcion", "cencosud_comprobante_recepcion", "cencosud_recadv"
+    paginas = [
+        _fac("1_0001.pdf", "0012-00016380"),
+        _doc("1_0002.pdf", P, "0012-00016380"),
+        # ORIGINAL y DUPLICADO + comprobante de 2 hojas con otro número
+        _fac("1_0003.pdf", "0012-00031404", "DUPLICADO"),
+        _fac("1_0004.pdf", "0012-00031404", "ORIGINAL"),
+        _doc("1_0005.pdf", C, "0012-00031304", n_propio="0217-001852733"),
+        _doc("1_0006.pdf", C, "0012-00031304", n_propio="0217-001852733"),
+        # Dos copias separadas por un documento
+        _fac("1_0007.pdf", "0012-00035190"),
+        _doc("1_0008.pdf", P, "0012-00031519"),
+        _fac("1_0009.pdf", "0012-00035190"),
+        _doc("1_0010.pdf", R, "0012-00031519"),
+        # Factura en "Con parte" sin documentos
+        _fac("1_0011.pdf", "0012-00036809"),
+        # Dígito faltante
+        _fac("1_0012.pdf", "0012-00044301"),
+        _doc("1_0013.pdf", P, "0012-20004301", crudo="120004301"),
+        # Otra tanda, carpeta "Sin parte": parte ilegible, y una factura con su parte correcto
+        _fac("2_0001.pdf", "0012-00022245", carpeta="Sin parte de recepcion"),
+        _doc("2_0002.pdf", P, None, carpeta="Sin parte de recepcion"),
+        _fac("2_0003.pdf", "0012-00034787", carpeta="Sin parte de recepcion"),
+        _doc("2_0004.pdf", P, "0012-00034787", carpeta="Sin parte de recepcion"),
+    ]
+    res = agrupar(paginas, tipos, PISTAS)
+    g = {x.numero: x for x in res.grupos}
+    assert list(g) == ["0012-00016380", "0012-00031404", "0012-00035190", "0012-00036809",
+                       "0012-00044301", "0012-00022245", "0012-00034787"]
+    assert not g["0012-00016380"].problemas and len(g["0012-00016380"].documentos) == 1
+    # ORIGINAL primero; las dos hojas del comprobante forman un solo documento
+    assert [p.copia for p in g["0012-00031404"].copias] == ["ORIGINAL", "DUPLICADO"]
+    assert len(g["0012-00031404"].documentos) == 1 and len(g["0012-00031404"].documentos[0].paginas) == 2
+    assert g["0012-00031404"].tiene_problemas
+    assert len(g["0012-00035190"].copias) == 2 and len(g["0012-00035190"].documentos) == 2
+    assert g["0012-00035190"].tiene_problemas
+    assert g["0012-00036809"].tiene_problemas and "carpeta" in g["0012-00036809"].problemas[0]
+    assert not g["0012-00044301"].tiene_problemas and g["0012-00044301"].observaciones
+    assert g["0012-00022245"].tiene_problemas and "ilegible" in g["0012-00022245"].problemas[0]
+    assert not g["0012-00034787"].tiene_problemas
+    assert any("0012-00034787" in o for o in res.observaciones)
+    assert not res.sin_asignar
+
+
+def test_documento_sin_factura_previa_queda_sin_asignar(tipos):
+    res = agrupar([_doc("1_0001.pdf", "cencosud_recadv", "0012-00099999")], tipos, PISTAS)
+    assert not res.grupos and len(res.sin_asignar) == 1
+
+
+def test_el_contexto_no_cruza_tandas(tipos):
+    paginas = [_fac("1_0001.pdf", "0012-00000001"), _doc("2_0001.pdf", "cencosud_recadv", "0012-00099999")]
+    res = agrupar(paginas, tipos, PISTAS)
+    assert len(res.sin_asignar) == 1 and not res.grupos[0].documentos
+
+
+def test_nota_de_credito_va_con_su_factura(tipos):
+    nc = Pagina(archivo="1_0002.pdf", pagina=0, hash="x", tipo="comprobante_propio", propio=True, tipo_cmp=3,
+                numero="0012-00009356", factura_ref="0012-00046153", tipo_nombre="Nota de Crédito A")
+    res = agrupar([_fac("1_0001.pdf", "0012-00046153", carpeta=""), nc], tipos, PISTAS)
+    assert res.grupos[0].documentos[0].principal is nc and not res.grupos[0].problemas
+
+
+def test_listado_de_varias_paginas_es_otro(tipos):
+    p0 = Pagina(archivo="L.pdf", pagina=0, hash="l", tipo="listado_comprobantes", otro=True)
+    p1 = Pagina(archivo="L.pdf", pagina=1, hash="l")
+    res = agrupar([p0, p1], tipos, PISTAS)
+    assert len(res.otros) == 2 and not res.sin_asignar
+
+
+# ------------------------------------------------------------------ salida
+
+def test_nombre_libre_no_pisa(tmp_path):
+    (tmp_path / "0012-00000001.pdf").write_bytes(b"x")
+    assert nombre_libre(tmp_path, "0012-00000001").name == "0012-00000001 (2).pdf"
+
+
+def test_combinar_endereza_paginas(tmp_path):
+    from clasificador.exportar import combinar
+    doc = pymupdf.open()
+    doc.new_page()
+    doc.save(tmp_path / "a.pdf")
+    p = Pagina(archivo="a.pdf", pagina=0, hash="a", rotacion=90)
+    combinar([p], tmp_path, tmp_path / "out.pdf")
+    assert pymupdf.open(tmp_path / "out.pdf")[0].rotation == 90

@@ -1,0 +1,121 @@
+"""Lectura de la carpeta de entrada, hashes y análisis en paralelo con caché."""
+from __future__ import annotations
+
+import hashlib
+import json
+import multiprocessing as mp
+import os
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import pymupdf
+
+from .analizar import analizar_pagina
+from .config import Config
+from .modelos import Pagina
+
+VERSION_ANALISIS = 3  # subir cuando cambie el análisis, para invalidar la caché
+
+
+@dataclass
+class Entrada:
+    ruta: Path
+    rel: str
+    carpeta: str
+    hash: str
+    paginas: int
+
+
+def sha256(ruta: Path) -> str:
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        for bloque in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloque)
+    return h.hexdigest()
+
+
+def listar(carpeta: Path) -> list[Entrada]:
+    """PDF de la carpeta (y subcarpetas) en orden de escaneo.
+
+    El escáner nombra los archivos con fecha, hora y secuencia
+    (20261211163902806_0001.pdf), así que ordenar por nombre de archivo, sin
+    importar la subcarpeta, reproduce el orden de escaneo.
+    """
+    carpeta = Path(carpeta)
+    archivos = [p for p in carpeta.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"]
+    archivos.sort(key=lambda p: (p.name.lower(), str(p).lower()))
+    out = []
+    for p in archivos:
+        with pymupdf.open(p) as d:
+            n = d.page_count
+        rel = p.relative_to(carpeta).as_posix()
+        sub = p.parent.relative_to(carpeta).as_posix()
+        out.append(Entrada(p, rel, "" if sub == "." else sub, sha256(p), n))
+    return out
+
+
+class Cache:
+    """Resultados del análisis por hash de archivo: correr dos veces no repite el OCR."""
+
+    def __init__(self, ruta: Path):
+        self.ruta = ruta
+        self.datos: dict = {}
+        if ruta.exists():
+            try:
+                d = json.loads(ruta.read_text(encoding="utf-8"))
+                if d.get("version") == VERSION_ANALISIS:
+                    self.datos = d.get("paginas", {})
+            except (ValueError, OSError):
+                self.datos = {}
+
+    def obtener(self, hash_: str, pagina: int) -> dict | None:
+        return self.datos.get(f"{hash_}#{pagina}")
+
+    def guardar(self, p: Pagina) -> None:
+        self.datos[f"{p.hash}#{p.pagina}"] = p.a_dict()
+
+    def escribir(self) -> None:
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.ruta.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"version": VERSION_ANALISIS, "paginas": self.datos}, ensure_ascii=False),
+                       encoding="utf-8")
+        tmp.replace(self.ruta)
+
+
+def _trabajo(args):
+    ruta, pagina, rel, hash_, carpeta, cfg = args
+    return analizar_pagina(Path(ruta), pagina, rel, hash_, carpeta, cfg)
+
+
+def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None = None,
+                      aviso: Callable[[str], None] = print) -> list[Pagina]:
+    pendientes, resultados = [], {}
+    for e in entradas:
+        for i in range(e.paginas):
+            previo = cache.obtener(e.hash, i) if cache else None
+            if previo:
+                p = Pagina.de_dict(previo)
+                p.archivo, p.carpeta = e.rel, e.carpeta  # el mismo archivo pudo cambiar de lugar
+                resultados[(e.rel, i)] = p
+            else:
+                pendientes.append((str(e.ruta), i, e.rel, e.hash, e.carpeta, cfg))
+    if pendientes:
+        aviso(f"Analizando {len(pendientes)} páginas ({len(resultados)} ya estaban analizadas)...")
+        os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+        if cfg.procesos > 1 and len(pendientes) > 1:
+            with ProcessPoolExecutor(cfg.procesos, mp_context=mp.get_context("spawn")) as ex:
+                for p in ex.map(_trabajo, pendientes):
+                    resultados[(p.archivo, p.pagina)] = p
+                    if cache:
+                        cache.guardar(p)
+        else:
+            for t in pendientes:
+                p = _trabajo(t)
+                resultados[(p.archivo, p.pagina)] = p
+                if cache:
+                    cache.guardar(p)
+        if cache:
+            cache.escribir()
+    return [resultados[(e.rel, i)] for e in entradas for i in range(e.paginas)]

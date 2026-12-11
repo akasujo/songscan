@@ -1,0 +1,16 @@
+# Datos reales: NUNCA al repositorio (clientes, CUIT, importes)
+*.pdf
+*.xlsx
+*.xls
+*.csv
+!tests/aceptacion/*.csv
+muestras/
+Escaneos/
+Salida/
+tests/muestras/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/

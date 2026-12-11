@@ -1,0 +1,32 @@
+id: cencosud_recadv
+nombre: Aviso de Recepción de Mercadería (RECADV)
+cliente: Cencosud
+documento_de_recepcion: true
+rotaciones_esperadas: [0]
+hojas_max: 1
+
+identificar:
+  alguna: ["recadv", "aviso recepcion", "documentos de referencia", "fecha de la entrega",
+           "datos proveedor", "datos sucursal"]
+  minimo: 2
+
+campos:
+  # Bloque "DOCUMENTOS DE REFERENCIA" -> "FACTURA N°: 0012 - 00036026" (a veces "REMITO N°")
+  factura_ref:
+    regex: '(?:FACTURA|REMITO)\s*N[^\d\n]{0,5}([0-9OoSIl]{3,5}\s*-\s*[0-9OoSIl]{5,8})'
+    formato: comprobante
+    digitos: 12           # 0012 + 8 dígitos (si no coincide, se relee con otra imagen)
+  numero_propio:
+    regex: '\b(15-\d{4}-\d{8})\b'
+  fecha_doc:
+    regex: 'Fecha\s*del\s*RECADV\s*:?\s*(\d{2}/\d{2}/\d{4})'
+    formato: fecha
+  fecha_entrega:
+    regex: 'Fecha\s*de\s*la\s*entrega\s*:?\s*(\d{2}/\d{2}/\d{4})'
+    formato: fecha
+
+vincular:
+  - por: factura_ref
+  - por: orden_escaneo
+    motivo_ilegible: "El RECADV está ilegible: se asoció por orden de escaneo, hay que confirmarlo."
+    motivo_distinto: "Cencosud anotó otro número de factura en el RECADV {numero_propio} ({ref})."

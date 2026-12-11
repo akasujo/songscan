@@ -1,0 +1,8 @@
+# Listado de cuenta corriente impreso desde Tango. No forma parte de una operación.
+id: listado_comprobantes
+nombre: Listado de comprobantes
+otro: true
+
+identificar:
+  alguna: ["cod_cli", "t_comp", "n_comp", "fecha_vto", "imp_cta", "razon_soc", "fecha_apl"]
+  minimo: 2

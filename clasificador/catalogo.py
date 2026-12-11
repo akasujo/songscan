@@ -1,0 +1,202 @@
+"""Catálogo de tipos de documento: se carga desde archivos YAML (uno por tipo)."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Optional
+
+import yaml
+
+from .modelos import formatear_numero
+from .ocr import normalizar
+
+_CORRECCION_DIGITOS = str.maketrans({"O": "0", "o": "0", "S": "5", "I": "1", "l": "1"})
+
+
+@dataclass
+class Campo:
+    nombre: str
+    regex: re.Pattern
+    formato: Optional[str] = None
+    digitos: Optional[int] = None   # cantidad de dígitos esperada en lo leído (para detectar errores de OCR)
+
+
+@dataclass
+class TipoDocumento:
+    id: str
+    nombre: str
+    cliente: str = ""
+    propio: bool = False
+    otro: bool = False
+    documento_de_recepcion: bool = False
+    requiere: list[str] = field(default_factory=list)
+    alguna: list[str] = field(default_factory=list)
+    minimo: int = 1
+    campos: list[Campo] = field(default_factory=list)
+    campos_extra: list[Campo] = field(default_factory=list)
+    tipo_por_titulo: list[dict] = field(default_factory=list)
+    codigo_barras: Optional[str] = None
+    vincular: list[dict] = field(default_factory=list)
+    hojas_max: int = 1
+    origen: str = ""
+
+    def coincide(self, texto_normalizado: str) -> bool:
+        if not all(normalizar(k) in texto_normalizado for k in self.requiere):
+            return False
+        if self.alguna and sum(1 for k in self.alguna if normalizar(k) in texto_normalizado) < self.minimo:
+            return False
+        return bool(self.requiere or self.alguna)
+
+    def puntaje(self, texto_normalizado: str) -> int:
+        return sum(1 for k in self.requiere + self.alguna if normalizar(k) in texto_normalizado)
+
+    def regla_vinculo(self, por: str) -> dict:
+        for r in self.vincular:
+            if r.get("por") == por:
+                return r
+        return {}
+
+
+def _campos(d: dict) -> list[Campo]:
+    out = []
+    for nombre, spec in (d or {}).items():
+        if isinstance(spec, str):
+            spec = {"regex": spec}
+        out.append(Campo(nombre, re.compile(spec["regex"], re.IGNORECASE | re.MULTILINE), spec.get("formato"),
+                         spec.get("digitos")))
+    return out
+
+
+def cargar_catalogo(carpeta: Path) -> list[TipoDocumento]:
+    tipos = []
+    for ruta in sorted(Path(carpeta).rglob("*.yaml")):
+        d = yaml.safe_load(ruta.read_text(encoding="utf-8")) or {}
+        ident = d.get("identificar") or {}
+        tipos.append(TipoDocumento(
+            id=d["id"],
+            nombre=d.get("nombre", d["id"]),
+            cliente=d.get("cliente", ""),
+            propio=bool(d.get("propio")),
+            otro=bool(d.get("otro")),
+            documento_de_recepcion=bool(d.get("documento_de_recepcion")),
+            requiere=list(ident.get("requiere") or []),
+            alguna=list(ident.get("alguna") or []),
+            minimo=int(ident.get("minimo", 1)),
+            campos=_campos(d.get("campos")),
+            campos_extra=_campos(d.get("campos_extra")),
+            tipo_por_titulo=list(d.get("tipo_por_titulo") or []),
+            codigo_barras=d.get("codigo_barras"),
+            vincular=list(d.get("vincular") or []),
+            hojas_max=int(d.get("hojas_max", 1)),
+            origen=str(ruta),
+        ))
+    return tipos
+
+
+def palabras_clave(tipos: list[TipoDocumento]) -> list[str]:
+    ks = set()
+    for t in tipos:
+        ks.update(normalizar(k) for k in t.requiere + t.alguna)
+    return sorted(k for k in ks if len(k) >= 5)
+
+
+def clasificar(texto: str, tipos: list[TipoDocumento]) -> Optional[TipoDocumento]:
+    """Tipo de documento que mejor coincide con el texto (o None)."""
+    n = normalizar(texto)
+    # Los comprobantes propios se evalúan al final: un parte de recepción también
+    # menciona "Song" y "Factura A", pero no tiene "Comp Nro.".
+    candidatos = [t for t in tipos if t.coincide(n)]
+    if not candidatos:
+        return None
+    candidatos.sort(key=lambda t: (t.propio, -t.puntaje(n)))
+    return candidatos[0]
+
+
+# ---------------------------------------------------------------- formatos
+
+def normalizar_comprobante(crudo: str, puntos_de_venta: list[int]) -> Optional[str]:
+    """Convierte lo leído ('1200016380', '0012 - 00036026', 'A0001200046153') en 0012-000NNNNN.
+
+    El número son siempre los últimos 8 dígitos. El punto de venta es lo que queda
+    antes; como el OCR suele equivocarse en esos dígitos, si no es un punto de venta
+    conocido se usa el conocido que aparezca dentro de él, o el único configurado.
+    """
+    t = crudo.translate(_CORRECCION_DIGITOS)
+    partes = [re.sub(r"\D", "", p) for p in re.split(r"[-–]", t)]
+    partes = [p for p in partes if p]
+    if not partes:
+        return None
+    if len(partes) >= 2 and len(partes[-1]) <= 8:
+        pv_txt, nro_txt = "".join(partes[:-1]), partes[-1]
+    else:
+        d = "".join(partes)
+        pv_txt, nro_txt = d[:-8], d[-8:]
+    if not nro_txt:
+        return None
+    nro = int(nro_txt)
+    if nro == 0:
+        return None
+    pv = int(pv_txt) if pv_txt else None
+    if pv not in puntos_de_venta:
+        dentro = [p for p in puntos_de_venta if str(p) in (pv_txt or "")]
+        if dentro:
+            pv = dentro[0]
+        elif len(puntos_de_venta) == 1:
+            pv = puntos_de_venta[0]
+        elif pv is None:
+            return None
+    return formatear_numero(pv, nro)
+
+
+def normalizar_fecha(m: re.Match, formato: str) -> Optional[str]:
+    try:
+        if formato == "fecha_ddmmaa":
+            d, mth, a = (int(x) for x in m.groups()[:3])
+            return date(2000 + a, mth, d).isoformat()
+        d, mth, a = (int(x) for x in m.group(1).split("/"))
+        return date(a, mth, d).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+def normalizar_importe(txt: str) -> Optional[float]:
+    t = txt.strip().rstrip(".,")
+    if not t:
+        return None
+    # Formato de las facturas: 1,234,567.89
+    try:
+        return float(t.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def digitos_ok(campo: Campo, crudo: Optional[str]) -> bool:
+    if not crudo:
+        return False
+    if not campo.digitos:
+        return True
+    return len(re.sub(r"\D", "", crudo.translate(_CORRECCION_DIGITOS))) == campo.digitos
+
+
+def extraer(texto: str, campos: list[Campo], puntos_de_venta: list[int]) -> dict:
+    """Aplica las expresiones de cada campo. Solo se aceptan números en su campo."""
+    out: dict = {}
+    for c in campos:
+        m = c.regex.search(texto)
+        if not m:
+            continue
+        crudo = m.group(1)
+        if c.formato == "comprobante":
+            out[c.nombre] = normalizar_comprobante(crudo, puntos_de_venta)
+            out[c.nombre + "_crudo"] = crudo
+        elif c.formato in ("fecha", "fecha_ddmmaa"):
+            out[c.nombre] = normalizar_fecha(m, c.formato)
+        elif c.formato == "importe":
+            out[c.nombre] = normalizar_importe(crudo)
+        elif m.lastindex and m.lastindex > 1:
+            out[c.nombre] = " - ".join(g.strip() for g in m.groups() if g)
+        else:
+            out[c.nombre] = crudo.strip()
+    return out

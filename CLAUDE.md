@@ -1,0 +1,39 @@
+# songscan
+
+Clasificador de comprobantes escaneados para una revendedora de frutas y verduras que factura con
+Tango Gestión. Especificación completa: `docs/especificacion_clasificador.md`. Contexto del proyecto
+general (archivo digital, Tango, etapas): `docs/contexto_digitalizacion.txt`.
+
+## Reglas que no se negocian
+
+- Nunca modificar ni borrar los escaneos originales. Solo leer la entrada y escribir en la salida.
+- Nunca escribir en Tango. Si se lee Tango, solo lectura (Excel exportado o usuario SQL de solo lectura).
+- Datos sensibles (clientes, CUIT, importes): todo corre local. Nunca subir escaneos, Excel ni CSV con
+  datos reales al repositorio (`.gitignore` ya los excluye). Los escaneos de prueba van en `tests/muestras/`.
+- Ante la duda, no adivinar: mandar el caso a `Otros` con el motivo explicado en castellano simple.
+- Registrar cada decisión en `log.txt` e `indice.csv`.
+- Debe funcionar en Windows: usar `pathlib`, nada de rutas de Linux.
+
+## Estructura
+
+`escaneo` (lista, hashes, caché) → `analizar` (QR → OCR → catálogo → extracción) → `agrupar`
+(puro, sin imágenes) → `exportar` (PDF) → `reportar` (índice, LEEME, log). `procesar` orquesta y
+maneja la idempotencia. Los tipos de documento se definen en `catalogo/**/*.yaml`, no en el código.
+
+Si se cambia el análisis de páginas, subir `VERSION_ANALISIS` en `clasificador/escaneo.py` para
+invalidar la caché.
+
+## Pruebas
+
+- `python -m pytest -m "not aceptacion"`: rápidas.
+- `python -m pytest`: incluye la aceptación sobre las muestras reales (≈3 min). Tiene que dar el
+  resultado del cuadro de la sección 6 de la especificación.
+
+## Decisiones tomadas
+
+- Formato de número: `0012-000NNNNN`.
+- Las subcarpetas de entrada ("Con/Sin parte de recepcion") son solo pistas para avisos, nunca para clasificar.
+- Un número de factura anotado con un dígito de menos ("120004301" por 44301), en un documento escaneado
+  justo después de esa factura, se asocia sin mandar a Otros, pero queda anotado
+  (`tolerar_digito_faltante` en `config.yaml`).
+- `indice.csv` usa `;` como separador y BOM UTF-8, para que Excel en castellano lo abra directo.

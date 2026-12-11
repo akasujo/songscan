@@ -1,0 +1,115 @@
+"""Procesamiento completo de un lote, sin tocar nunca los escaneos originales."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Callable
+
+from .agrupar import Resultado, agrupar
+from .catalogo import cargar_catalogo
+from .config import Config
+from .escaneo import Cache, analizar_entradas, listar
+from .exportar import exportar
+from .reportar import escribir_indice, escribir_leeme, escribir_log
+
+MANIFIESTO = ".manifiesto.json"
+
+
+def _leer_json(ruta: Path) -> dict:
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _escribir_json(ruta: Path, datos: dict) -> None:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ruta.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(ruta)
+
+
+def _limpiar_salida_anterior(destino: Path, manifiesto: dict) -> None:
+    """Borra SOLO los archivos que generó este programa en la corrida anterior."""
+    for rel in manifiesto.get("archivos", []):
+        ruta = (destino / rel).resolve()
+        if destino.resolve() in ruta.parents and ruta.is_file():
+            ruta.unlink()
+    for sub in sorted(destino.rglob("*"), reverse=True):
+        if sub.is_dir() and not any(sub.iterdir()):
+            sub.rmdir()
+
+
+def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False,
+                  aviso: Callable[[str], None] = print) -> tuple[Resultado | None, Path]:
+    entrada, salida = Path(entrada).resolve(), Path(salida).resolve()
+    if salida == entrada or entrada in salida.parents:
+        raise ValueError("La carpeta de salida no puede estar dentro de la de entrada.")
+    lote = entrada.name
+    destino = salida / lote
+    t0 = time.time()
+
+    entradas = listar(entrada)
+    if not entradas:
+        aviso(f"No hay PDF en {entrada}")
+        return None, destino
+
+    # Registro global de archivos ya procesados (por hash), para no duplicar entre lotes.
+    ruta_registro = salida / ".registro.json"
+    registro = _leer_json(ruta_registro)
+    duplicados = [e for e in entradas if registro.get(e.hash, lote) != lote]
+    for e in duplicados:
+        aviso(f"  Se omite {e.rel}: el mismo archivo ya se procesó en el lote \"{registro[e.hash]}\".")
+    entradas = [e for e in entradas if e not in duplicados]
+    if not entradas:
+        aviso("No quedan archivos nuevos para procesar en este lote.")
+        return None, destino
+
+    hashes = sorted(e.hash for e in entradas)
+    manifiesto = _leer_json(destino / MANIFIESTO)
+    if not forzar and manifiesto.get("hashes") == hashes:
+        aviso(f"El lote \"{lote}\" ya está procesado y no cambió: no se hace nada (usar --forzar para rehacerlo).")
+        return None, destino
+
+    cache = Cache(salida / ".cache_analisis.json")
+    paginas = analizar_entradas(entradas, cfg, cache, aviso)
+    tipos = cargar_catalogo(cfg.catalogo)
+    res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
+
+    if manifiesto:
+        _limpiar_salida_anterior(destino, manifiesto)
+    destino.mkdir(parents=True, exist_ok=True)
+    rutas = exportar(res, entrada, destino)
+    creados = list(rutas["grupos"].values()) + list(set(rutas["documentos"].values()))
+    creados.append(escribir_indice(res, rutas, destino))
+    leeme = escribir_leeme(res, rutas, destino, lote)
+    if leeme:
+        creados.append(leeme)
+    resumen = resumir(res)
+    extra = [f"Entrada: {entrada}", f"Archivos: {len(entradas)} ({len(paginas)} páginas)",
+             *(f"Omitido (ya procesado en otro lote): {e.rel}" for e in duplicados),
+             *resumen, f"Tiempo: {time.time() - t0:.0f} s"]
+    creados.append(escribir_log(paginas, res, rutas, destino, extra))
+
+    _escribir_json(destino / MANIFIESTO, {
+        "lote": lote, "entrada": str(entrada), "hashes": hashes,
+        "archivos": sorted(str(p.relative_to(destino)) for p in creados),
+    })
+    for e in entradas:
+        registro[e.hash] = lote
+    _escribir_json(ruta_registro, registro)
+    for linea in resumen:
+        aviso(linea)
+    aviso(f"Listo en {time.time() - t0:.0f} s. Resultado en: {destino}")
+    return res, destino
+
+
+def resumir(res: Resultado) -> list[str]:
+    con = sum(1 for g in res.grupos if not g.tiene_problemas and g.documentos)
+    sin = sum(1 for g in res.grupos if not g.tiene_problemas and not g.documentos)
+    otros = sum(1 for g in res.grupos if g.tiene_problemas)
+    return [
+        f"Facturas: {len(res.grupos)} (con documentos: {con}, sin documentos: {sin}, con problemas: {otros})",
+        f"Documentos sin asociar: {len(res.sin_asignar)}. Otros (listados, etc.): {len(res.otros)}",
+    ]

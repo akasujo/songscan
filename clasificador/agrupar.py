@@ -1,0 +1,181 @@
+"""Agrupación de cada factura con sus documentos asociados.
+
+Trabaja solo con los datos ya extraídos (lista de Pagina en orden de escaneo),
+sin volver a mirar imágenes: así se puede testear rápido y por separado.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+from .catalogo import TipoDocumento
+from .modelos import Documento, Grupo, Pagina
+
+ORDEN_COPIA = {"ORIGINAL": 0, "DUPLICADO": 1, "TRIPLICADO": 2}
+
+
+@dataclass
+class Resultado:
+    grupos: list[Grupo] = field(default_factory=list)
+    sin_asignar: list[Documento] = field(default_factory=list)   # documentos que no se pudieron asociar
+    otros: list[Documento] = field(default_factory=list)         # p. ej. listados (no son de una operación)
+    observaciones: list[str] = field(default_factory=list)
+
+
+def tanda(p: Pagina) -> str:
+    """Prefijo de fecha y hora del escáner: cada tanda de escaneo tiene el suyo."""
+    return PurePosixPath(p.archivo).stem.split("_")[0]
+
+
+def _heredar_por_archivo(paginas: list[Pagina]) -> None:
+    """Las páginas siguientes de un mismo PDF que no se identificaron toman el tipo de la primera."""
+    primera: dict[str, Pagina] = {}
+    for p in paginas:
+        if p.pagina == 0:
+            primera[p.archivo] = p
+        elif p.tipo == "desconocido" and p.archivo in primera:
+            base = primera[p.archivo]
+            if base.otro or base.documento_de_recepcion:
+                p.tipo, p.tipo_nombre = base.tipo, base.tipo_nombre
+                p.otro, p.documento_de_recepcion = base.otro, base.documento_de_recepcion
+                p.avisos.append("Tipo tomado de la primera página del mismo archivo")
+
+
+def _unir_hojas(docs: list[tuple[Pagina, Grupo | None]]) -> list[tuple[Documento, Grupo | None]]:
+    """Une las hojas consecutivas de un mismo documento (mismo tipo y mismo N° propio)."""
+    out: list[tuple[Documento, Grupo | None]] = []
+    for p, ctx in docs:
+        if out:
+            prev_doc, prev_ctx = out[-1]
+            q = prev_doc.paginas[-1]
+            if (q.tipo == p.tipo and q.numero_propio and q.numero_propio == p.numero_propio
+                    and not p.propio and tanda(q) == tanda(p)):
+                prev_doc.paginas.append(p)
+                continue
+        out.append((Documento([p]), ctx))
+    return out
+
+
+def _referencia(doc: Documento) -> tuple[str | None, list[str]]:
+    refs = [p.factura_ref for p in doc.paginas if p.factura_ref]
+    distintos = sorted(set(refs))
+    return (refs[0] if refs else None), distintos
+
+
+def _falta_un_digito(crudo: str | None, numero: str) -> bool:
+    """True si lo leído es el número de la factura con exactamente un dígito de menos.
+
+    Ej.: el parte dice "120004301" y la factura es 0012-00044301 ("1200044301").
+    Es un error de tipeo del cliente, distinto de un número cambiado (31304 por 31404).
+    """
+    if not crudo:
+        return False
+    d = re.sub(r"\D", "", crudo)
+    pv, nro = (int(x) for x in numero.split("-"))
+    for esperado in (f"{pv}{nro:08d}", f"{pv:04d}{nro:08d}", f"{pv:02d}{nro:08d}"):
+        if len(d) == len(esperado) - 1 and any(esperado[:i] + esperado[i + 1:] == d for i in range(len(esperado))):
+            return True
+    return False
+
+
+def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: dict | None = None,
+            tolerar_digito_faltante: bool = True) -> Resultado:
+    res = Resultado()
+    tipos_por_id = {t.id: t for t in tipos}
+    _heredar_por_archivo(paginas)
+
+    grupos: dict[str, Grupo] = {}
+    pendientes: list[tuple[Pagina, Grupo | None]] = []
+    actual: Grupo | None = None
+
+    # 1. Facturas, en orden de escaneo. Cada documento recuerda qué factura venía antes (contexto).
+    for p in paginas:
+        if actual is not None and tanda(actual.copias[-1]) != tanda(p):
+            actual = None  # el contexto no cruza de una tanda de escaneo a otra
+        if p.es_factura:
+            if p.numero:
+                g = grupos.get(p.numero)
+                if g is None:
+                    g = grupos[p.numero] = Grupo(numero=p.numero)
+                    res.grupos.append(g)
+                g.copias.append(p)
+            else:
+                g = Grupo(numero=f"SIN NUMERO - {PurePosixPath(p.archivo).stem}")
+                g.copias.append(p)
+                g.problemas.append("No se pudo leer el número de la factura (ni por QR ni por OCR).")
+                res.grupos.append(g)
+            actual = g
+        elif p.otro:
+            res.otros.append(Documento([p]))
+        else:
+            pendientes.append((p, actual))
+
+    # 2. Documentos (incluidas notas de crédito y débito propias), con sus hojas unidas.
+    for doc, ctx in _unir_hojas(pendientes):
+        p = doc.principal
+        tipo = tipos_por_id.get(p.tipo)
+        ref, distintos = _referencia(doc)
+        if len(distintos) > 1:
+            doc.problema = f"El documento tiene números de factura distintos en sus hojas: {', '.join(distintos)}."
+
+        if p.tipo == "desconocido":
+            doc.problema = doc.problema or "No se pudo identificar qué documento es."
+            res.sin_asignar.append(doc)
+            continue
+
+        regla = (tipo.regla_vinculo("orden_escaneo") if tipo else {}) or {}
+        nombre = p.tipo_nombre
+        if ref and ref in grupos:
+            doc.metodo_vinculo = "numero"
+            grupos[ref].documentos.append(doc)
+        elif (ctx is not None and tolerar_digito_faltante
+              and any(_falta_un_digito(q.ref_crudo, ctx.numero) for q in doc.paginas)):
+            doc.metodo_vinculo = "numero_incompleto"
+            crudo = next(q.ref_crudo for q in doc.paginas if _falta_un_digito(q.ref_crudo, ctx.numero))
+            ctx.documentos.append(doc)
+            ctx.observaciones.append(
+                f"{nombre}: el cliente anotó \"{crudo}\" (le falta un dígito); se asoció a {ctx.numero} "
+                "por orden de escaneo.")
+            res.observaciones.append(f"Factura {ctx.numero}: {ctx.observaciones[-1]}")
+        elif ctx is not None:
+            doc.metodo_vinculo = "orden_escaneo"
+            if ref:
+                motivo = regla.get("motivo_distinto") or (
+                    f"El documento ({nombre}) indica la factura {{ref}}, que no es esta.")
+            else:
+                motivo = regla.get("motivo_ilegible") or (
+                    f"No se pudo leer a qué factura corresponde el documento ({nombre}): "
+                    "se asoció por orden de escaneo, hay que confirmarlo.")
+            texto = motivo.format(ref=ref or "ilegible", numero_propio=p.numero_propio or "s/n")
+            doc.problema = doc.problema or texto
+            ctx.documentos.append(doc)
+            ctx.problemas.append(texto)
+        else:
+            doc.problema = doc.problema or (
+                f"{nombre}: no se pudo asociar a ninguna factura del lote"
+                + (f" (indica la factura {ref})." if ref else "."))
+            res.sin_asignar.append(doc)
+
+    # 3. Orden dentro de cada grupo y pistas de las subcarpetas de entrada.
+    pistas = pistas_carpeta or {}
+    con = re.compile(pistas["con_documentos"]) if pistas.get("con_documentos") else None
+    sin = re.compile(pistas["sin_documentos"]) if pistas.get("sin_documentos") else None
+    for g in res.grupos:
+        g.copias.sort(key=lambda p: ORDEN_COPIA.get(p.copia or "", 3))
+        carpetas = sorted({p.carpeta for p in g.copias if p.carpeta})
+        for c in carpetas:
+            if con and con.search(c) and not g.documentos:
+                g.problemas.append(f"Estaba en la carpeta \"{c}\", pero no se encontró ningún documento asociado.")
+            elif sin and sin.search(c) and g.documentos and not g.problemas:
+                tipos_doc = ", ".join(sorted({d.principal.tipo_nombre for d in g.documentos}))
+                res.observaciones.append(
+                    f"La factura {g.numero} estaba en la carpeta \"{c}\", pero tiene documentos asociados "
+                    f"({tipos_doc}) con el número correcto.")
+        for d in g.documentos:
+            for q in d.paginas:
+                if q.carpeta and q.carpeta not in carpetas and carpetas:
+                    res.observaciones.append(
+                        f"El documento {PurePosixPath(q.archivo).name} estaba en la carpeta \"{q.carpeta}\" "
+                        f"y su factura {g.numero} en \"{carpetas[0]}\".")
+    return res

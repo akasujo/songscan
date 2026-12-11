@@ -1,0 +1,41 @@
+# Comprobantes que emite la empresa (facturas, notas de crédito y de débito).
+# La fuente principal es el QR de ARCA/AFIP. Este archivo define el plan B por OCR
+# para cuando el QR no se puede leer.
+id: comprobante_propio
+nombre: Comprobante propio
+propio: true
+
+identificar:
+  # Todas las de "requiere" y al menos una de "alguna" (sin importar mayúsculas ni acentos).
+  requiere: ["comp nro"]
+  alguna: ["song", "30-65558762-0", "30655587620"]
+
+campos:
+  numero:
+    regex: 'Comp\.?\s*Nro\.?\s*:?\s*([0-9OoSIl]{4,5}\s*[-–]\s*[0-9OoSIl]{8})'
+    formato: comprobante
+  fecha:
+    regex: '(\d{2})\s+(\d{2})\s+(\d{2})\s*\|?\s*\n[^\n]*Fecha\s*de\s*emisi'
+    formato: fecha_ddmmaa
+  importe:
+    regex: '\bTOTAL\s*:?\s*\$?\s*([\d.,]+)\s*$'
+    formato: importe
+
+# Palabras del encabezado que definen el tipo cuando no hay QR.
+tipo_por_titulo:
+  - { contiene: "nota de credito", tipo_cmp: 3 }
+  - { contiene: "nota de debito", tipo_cmp: 2 }
+  - { contiene: "factura", tipo_cmp: 1 }
+
+# Campos que también se leen de la factura aunque el QR haya funcionado.
+campos_extra:
+  orden_compra:
+    regex: 'ORDEN\s*DE\s*COMPRA[^\n]*\n[^\n]*?(\d{2}-\d{4}-\d{6,8}|\d{8,12})\s*\|?\s*$'
+  entregar_en:
+    regex: 'ENTREGAR\s*EN\s*:?\s*([A-Z0-9 .ÁÉÍÓÚÑ]+?)\s{1,}(?:DESCUENTO|\||$)'
+  razon_social:
+    regex: 'RAZON\s*SOCIAL\s*:?\s*\(?\s*\w*\s*\)?\s*([A-ZÁÉÍÓÚÑ0-9 .&]+)'
+  # Factura que corrige una nota de crédito o débito: "Factura: FAC A0001200046153"
+  factura_ref:
+    regex: 'Factura\s*:?\s*FAC\s*[A-Z]?\s*(\d{12,14})'
+    formato: comprobante

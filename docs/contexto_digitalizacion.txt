@@ -1,0 +1,274 @@
+Proyecto: digitalización del archivo de comprobantes
+Este documento es el contexto para desarrollar el sistema con Claude Code. Resume todo
+lo definido hasta ahora: la situación de la empresa, los requisitos, la arquitectura propuesta
+y el plan por etapas.
+
+   Nota para Claude Code: antes de escribir código, leé este documento completo, hacé
+   las preguntas pendientes (sección 9) y proponé un plan. Trabajá primero con copias y
+   datos de prueba, nunca directamente sobre el servidor de producción ni sobre la base de
+   Tango.
+
+
+
+
+1. La empresa y el problema
+   Empresa revendedora de frutas y verduras (Argentina).
+   Maneja miles de comprobantes en papel por semana: facturas, remitos, órdenes de
+   compra y notas de crédito.
+   Sistema de gestión: Tango Gestión (Axoft). Se usa para facturación, notas de crédito,
+   cuentas corrientes, cobranzas e imputación de pagos.
+   La gerencia ya vio la propuesta y le gustó la idea. El desarrollo lo haría probablemente
+   un familiar de la gerente con formación en sistemas o software, usando Claude Code.
+
+
+Cómo se archiva hoy
+   Cada día se arma un pilón con los comprobantes del día.
+   La secretaria ordena a mano los comprobantes dentro de cada pilón.
+   Los pilones van a una caja por quincena (primera o segunda del mes).
+   Una operación puede incluir una factura de 2 hojas, una nota de crédito y uno o más
+   remitos.
+   La factura original sellada es la prueba de que la entrega llegó conforme. Si faltó algo,
+   se anota a mano en la factura y luego se emite una nota de crédito.
+
+
+Problemas
+   Búsqueda lenta: para encontrar varias facturas de un cliente de distintos días hay que
+   abrir varias cajas y un pilón por día.
+   Trabajo manual: ordenar cada pilón le lleva tiempo a la secretaria todos los días.
+   Deterioro: el papel vuelve del transporte arrugado y sucio, y con los años se rompe, se
+   humedece o se borra.
+   Pérdida: cajas mezcladas o tiradas por error, y comprobantes que salen por un reclamo
+   y no vuelven.
+   Sin respaldo: si se pierde el original sellado, no hay copia.
+   Factura y nota de crédito separadas: pueden quedar en pilones o cajas distintos.
+
+
+
+
+2. Objetivo
+Escanear cada operación después del sello y del control, guardarla como un solo PDF en
+el servidor y poder encontrarla en segundos por número, cliente o fecha. El papel se sigue
+guardando en las cajas como hoy: la copia digital lo complementa, no lo reemplaza.
+
+
+
+
+3. Recursos que ya existen
+   Servidor de la empresa: es grande y tiene muchísima información. Probablemente
+   Tango esté instalado ahí, sobre SQL Server (a confirmar).
+   Escáner grande: hay que confirmar marca, modelo y funciones (ver sección 9).
+   Tango Gestión con facturación electrónica. Todas las facturas tienen código QR con
+   CUIT, tipo de comprobante, punto de venta, número, fecha, importe y CAE.
+
+
+
+
+4. Requisitos del sistema
+
+Funcionales
+1. Escanear lotes de comprobantes a una carpeta de entrada en el servidor.
+2. Separar el lote en operaciones. Recomendado: hojas separadoras con patch code o
+   código de barras entre cada operación, porque son más confiables que separar con IA.
+3. Para cada operación:
+       Leer el QR de la factura (datos exactos).
+       Si el QR no se lee (papel arrugado o sucio), leer el texto impreso con OCR y, si eso
+       tampoco alcanza, con IA de visión.
+       Detectar si hay nota de crédito en el paquete y qué factura referencia.
+
+4. Validar contra Tango: el número leído tiene que existir en Tango con el cliente y la
+   fecha esperados.
+5. Si valida:
+       Renombrar el archivo con este formato:
+        AAAA-MM-DD_FC_PPPP-NNNNNNNN_Cliente[_con-NC].pdf
+       Ejemplo: 2026-11-04_FC_0001-00012345_ClienteX_con-NC.pdf
+       Moverlo a la carpeta que corresponda: Año / Mes / Quincena / Día , que es el
+       mismo orden que las cajas.
+       Agregar una fila a la planilla índice (Excel o CSV) con fecha, tipo, número, cliente,
+       CUIT, importe, si tiene nota de crédito, ruta del archivo y método de lectura (QR,
+       OCR o IA).
+
+6. Si no valida o no se pudo leer, mover el archivo a la carpeta _Revision para que una
+   persona lo revise a mano.
+7. Búsqueda: por número, cliente o fecha, desde la planilla índice o desde el buscador de
+   archivos.
+
+
+No funcionales y restricciones
+   No escribir nunca en Tango. Solo lectura.
+   No tocar los datos existentes del servidor. Usar solo la carpeta nueva.
+   Cualquier instalación en el servidor de Tango la tiene que aprobar quien lo administra.
+   La carpeta de escaneos tiene permisos solo para administración y gerencia.
+   El programa usa su propio usuario, con permisos mínimos.
+   Escaneo recomendado: 300 dpi, en escala de grises o color (no blanco y negro puro)
+   y doble faz.
+   Volumen: de decenas a cientos de comprobantes por día, procesados por lotes (por
+   ejemplo, al cierre del día o de noche).
+
+
+Datos sensibles
+   Los comprobantes tienen clientes, CUIT, importes y precios.
+   Opción recomendada (híbrida): QR, OCR y validación corren en forma local. Solo los
+   comprobantes que fallan se mandan a una IA en la nube, y se envía un recorte con el
+   número y la fecha, no la factura completa.
+   Si se usa IA en la nube, que sea con cuenta empresarial o API, nunca con cuentas
+   personales o gratuitas.
+   Alternativa sin nada afuera: modelo de visión local con Ollama (por ejemplo, de las
+   familias Qwen-VL, Gemma o Llama), en el servidor o en una PC dedicada.
+   Para las pruebas, usar comprobantes con los datos sensibles tapados.
+   Consultar al contador o asesor legal por la ley de protección de datos personales y por
+   el plazo legal para conservar el papel.
+
+
+
+
+5. Arquitectura propuesta
+
+Escáner ──► /Escaneos/_Entrada (servidor)
+                    │
+                    ▼
+         Programa puente (Python)
+             1. Separa el lote por hojas separadoras
+             2. Lee el QR (pyzbar / OpenCV)
+             3. Si falla → OCR (Tesseract / PaddleOCR)
+             4. Si falla → IA de visión (local o API, solo un recorte)
+             5. Valida contra el listado de Tango
+                    │
+         ┌────────┴────────┐
+         ▼                   ▼
+   Coincide             No coincide
+   Renombra,            /Escaneos/_Revision
+   archiva en
+   Año/Mes/Quincena/Día
+   y carga el índice
+
+
+
+Cómo se conecta con Tango (de lo más simple a lo más técnico)
+1. Excel o CSV exportado desde Tango (recomendado para empezar): cada día se
+   exporta un informe de comprobantes emitidos con número, fecha, cliente, CUIT e
+   importe, y el programa lo lee. No requiere permisos especiales.
+2. Consulta de solo lectura a SQL Server: un usuario de SQL con permiso únicamente de
+   lectura sobre las tablas de comprobantes de ventas. Hay que confirmar con el
+   proveedor o partner de Tango cuáles son las tablas y los campos.
+3. API de Axoft (Tango Sync y Nexo Clientes): entrega los comprobantes electrónicos
+   con CAE en formato JSON. Es más compleja y probablemente no haga falta.
+
+La IA no se conecta a Tango. El programa puente lee el escaneo (y le pide ayuda a la IA si
+hace falta) y después compara lo leído con el listado de Tango.
+
+
+Herramientas posibles
+   Python como lenguaje principal. Librerías: pyzbar u opencv (QR), pdf2image o
+    PyMuPDF (PDF a imagen), pytesseract o paddleocr (OCR), pandas y openpyxl
+   (Excel), pyodbc (SQL Server, si se usa la opción 2).
+   Alternativa sin código: n8n o Power Automate, aunque igual alguien técnico lo tiene
+   que configurar.
+   Programación de tareas: el Programador de tareas de Windows o un servicio que
+   revise la carpeta de entrada.
+
+
+
+
+6. Plan por etapas
+
+Etapa 0: preparación (reunión)
+   ☐︎ Reunirse con quien administra el servidor y con el proveedor o partner de Tango.
+   ☐︎ Confirmar si Tango está instalado en el servidor y sobre qué SQL Server.
+   ☐︎ Confirmar el espacio libre en el servidor, las copias de seguridad y los permisos.
+   ☐︎ Definir de qué forma se obtienen los datos de Tango (Excel, SQL o API).
+   ☐︎ Verificar el escáner (ver la sección 9).
+
+
+Etapa 1: escaneo y carpetas, sin IA (1 a 2 meses de piloto)
+   ☐︎ Crear la carpeta Escaneos con _Entrada , _Revision y la estructura
+   Año/Mes/Quincena/Día.
+   ☐︎ Configurar el escáner para escanear a la carpeta de red, con doble faz, 300 dpi, OCR
+   si lo trae y hojas separadoras.
+   ☐︎ Definir quién escanea y en qué horario (por ejemplo, al cierre del día).
+   ☐︎ Medir antes y después cuánto se tarda en encontrar 5 facturas de un cliente de días
+   distintos.
+
+
+Etapa 2: prueba de lectura
+   ☐︎ Juntar de 20 a 30 comprobantes reales, incluidos algunos arrugados y sucios, con los
+   datos sensibles tapados.
+   ☐︎ Medir cuántos se leen por QR, cuántos por OCR, cuántos necesitan IA y cuántos
+   fallan.
+   ☐︎ Elegir la IA (local o API) según la precisión obtenida y la política de datos.
+
+
+Etapa 3: programa puente
+   ☐︎ Desarrollar el script en Python con Claude Code, empezando por el Excel exportado
+   de Tango.
+   ☐︎ Probarlo en una copia de la carpeta, no en producción.
+Etapa 4: período de control (algunas semanas)
+   ☐︎ El programa propone nombres y carpetas, y una persona revisa antes de archivar.
+   ☐︎ Ajustar los errores frecuentes.
+
+
+Etapa 5: automatización
+   ☐︎ El programa archiva solo, y la persona revisa únicamente lo que queda en _Revision .
+   ☐︎ Opcional: pasar de Excel a consulta SQL de solo lectura.
+
+
+Circuito diario una vez implementado
+1. Vuelve el comprobante sellado del transporte y se controla. Si hay faltante, se emite la
+   nota de crédito.
+2. Se arma el lote: se sacan los ganchos, se estiran las hojas arrugadas y se pone una hoja
+   separadora entre operaciones.
+3. Se escanea a _Entrada (entre 30 y 60 minutos diarios estimados, sobre todo de
+   preparación).
+4. El programa procesa el lote.
+5. Se revisa la carpeta _Revision .
+6. El pilón va a la caja de la quincena, como siempre.
+
+
+
+
+7. Costos estimados (ARS, noviembre de 2026)
+
+ Concepto                                                         Costo
+
+ Escáner y servidor                                               $0 (ya existen)
+
+ OCR, QR y Python                                                 $0 (software gratuito)
+
+ IA local en el servidor actual sin placa de video                $0, si el rendimiento alcanza
+
+ Placa de video RTX 5060 Ti 16 GB (si el servidor la admite)      $1.000.000 a $1.500.000
+
+ PC dedicada completa (si el servidor no alcanza)                 $2.500.000 a $4.000.000
+
+ IA por API en la nube (solo los casos que fallan, con recorte)   Bajo, según el uso
+
+ Tiempo del personal                                              30 a 60 minutos diarios
+
+
+Como el procesamiento es por lotes, la IA no necesita ser rápida: puede correr de noche.
+8. Decisiones ya tomadas
+  El papel original sellado se sigue guardando.
+  Se escanea después del sello, nunca antes.
+  Se guarda un PDF por operación (factura, remito, orden de compra y nota de crédito
+  juntos).
+  Las carpetas siguen el mismo orden que las cajas.
+  Se implementa por etapas, y se pasa a la siguiente solo si la anterior funciona.
+  Se usa Tango como control, de modo que la lectura automática no necesita ser
+  perfecta.
+
+
+
+
+9. Preguntas pendientes
+  ¿Qué marca y modelo es el escáner? ¿Tiene alimentador automático (ADF), doble faz,
+  escaneo a carpeta de red, lectura de patch codes y OCR?
+  ¿Tango está instalado en ese servidor? ¿Qué versión es y en qué SQL Server corre?
+  ¿Quién administra el servidor: alguien de la empresa o un proveedor externo?
+  ¿Qué informe de Tango se puede exportar a Excel con número, fecha, cliente, CUIT e
+  importe?
+  ¿El servidor tiene placa de video y RAM libre como para correr un modelo de IA local?
+  ¿Qué sistema operativo tiene el servidor?
+  ¿Los comprobantes de proveedores (compras) también entran en el sistema, o solo los
+  que emite la empresa?
+  ¿Qué dice el contador sobre el plazo de guarda del papel y sobre la validez de la copia
+  digital?
+
