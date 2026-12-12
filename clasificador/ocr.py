@@ -10,7 +10,17 @@ import pytesseract
 from .imagen import rotar
 
 
+RUTAS_WINDOWS = (r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                 r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")
+
+
 def configurar(tesseract_cmd: str = "") -> None:
+    """Usa la ruta de config.yaml; si está vacía, busca Tesseract en el PATH y en
+    las carpetas donde lo deja el instalador de Windows."""
+    import os
+    import shutil
+    if not tesseract_cmd and not shutil.which("tesseract"):
+        tesseract_cmd = next((r for r in RUTAS_WINDOWS if os.path.exists(r)), "")
     if tesseract_cmd:
         pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 

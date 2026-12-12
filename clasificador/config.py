@@ -24,6 +24,8 @@ class Config:
     ia_habilitada: bool = False
     tolerar_digito_faltante: bool = True
     clientes: dict = field(default_factory=dict)
+    carpeta_madre: Path | None = None
+    carpeta_salida: Path | None = None
 
 
 def cargar_config(ruta: Path | None = None) -> Config:
@@ -47,5 +49,7 @@ def cargar_config(ruta: Path | None = None) -> Config:
         pistas_carpeta=datos.get("pistas_carpeta") or {},
         ia_habilitada=bool((datos.get("ia") or {}).get("habilitada", False)),
         tolerar_digito_faltante=bool(datos.get("tolerar_digito_faltante", True)),
+        carpeta_madre=Path(datos["carpeta_madre"]) if datos.get("carpeta_madre") else None,
+        carpeta_salida=Path(datos["carpeta_salida"]) if datos.get("carpeta_salida") else None,
         clientes={str(k).replace("-", ""): v for k, v in (datos.get("clientes") or {}).items()},
     )

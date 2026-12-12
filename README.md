@@ -33,39 +33,23 @@ Salida/<lote>/
   log.txt           qué se decidió con cada página y por qué
 ```
 
-## Instalación en Windows
+## Instalación y uso
 
-1. **Python 3.11 o superior** desde <https://www.python.org/downloads/> (marcar *Add python.exe to PATH*).
-2. **Tesseract OCR**: instalador de UB Mannheim, <https://github.com/UB-Mannheim/tesseract/wiki>.
-   En el instalador, en *Additional language data*, marcar **Spanish**.
-   Anotar la ruta (normalmente `C:\Program Files\Tesseract-OCR\tesseract.exe`) y ponerla en
-   `config.yaml`, en `tesseract_cmd`.
-3. **Las librerías de Python**, en una consola dentro de la carpeta del programa:
+Paso a paso para la PC del trabajo, con doble clic en `instalar.bat` y `procesar.bat`:
+**[COMO_USARLO.md](COMO_USARLO.md)**.
 
-   ```
-   py -m venv .venv
-   .venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
-
-   `pyzbar` en Windows ya trae la DLL de zbar. Si da un error de `libiconv` o `libzbar`, instalar el
-   *Visual C++ Redistributable 2013* de Microsoft. Aunque falle pyzbar, el programa sigue leyendo QR
-   con `zxing-cpp` y OpenCV.
-
-En Linux: `apt install tesseract-ocr tesseract-ocr-spa libzbar0` y `pip install -r requirements.txt`.
-
-## Uso
+Desde una consola:
 
 ```
-python -m clasificador procesar --entrada "D:\Escaneos\Reclamo cencosud DIC 26" --salida D:\Salida
-python -m clasificador procesar --madre D:\Escaneos --salida D:\Salida     (cada subcarpeta es un lote)
+python -m clasificador verificar                      controla Tesseract, idioma y lectores de QR
+python -m clasificador procesar                       usa carpeta_madre y carpeta_salida de config.yaml
+python -m clasificador procesar --entrada "D:/Escaneos/Reclamo cencosud DIC 26" --salida D:/Salida
+python -m clasificador procesar --madre D:/Escaneos --salida D:/Salida
 ```
 
 `--forzar` rehace un lote aunque no haya cambiado (por ejemplo, después de mejorar el catálogo).
 
-Para programarlo, por ejemplo todas las noches: Programador de tareas de Windows → Crear tarea básica →
-programa `C:\ruta\songscan\.venv\Scripts\python.exe`, argumentos
-`-m clasificador procesar --madre D:\Escaneos --salida D:\Salida`, iniciar en `C:\ruta\songscan`.
+En Linux: `apt install tesseract-ocr tesseract-ocr-spa libzbar0` y `pip install -r requirements.txt`.
 
 ## Configuración
 

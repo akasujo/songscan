@@ -11,6 +11,11 @@ emisor:
 clientes:
   "30590360763": CENCOSUD S.A.
 
+# Carpetas que usa "procesar.bat" (y el comando procesar cuando no se le indican).
+# Cada subcarpeta de la carpeta madre es un lote, p. ej. D:/Escaneos/Reclamo cencosud DIC 26
+carpeta_madre: C:/Escaneos
+carpeta_salida: C:/Escaneos_Salida
+
 # Carpeta con los YAML del catálogo de documentos (uno por tipo).
 catalogo: catalogo
 
