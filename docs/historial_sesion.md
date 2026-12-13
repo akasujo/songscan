@@ -1,0 +1,61 @@
+# Historial de la sesión de desarrollo (resumen para continuar en otra sesión)
+
+Este archivo resume lo hablado y decidido en la sesión en la nube donde se armó la versión 1.
+Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USARLO.md`.
+
+## Estado actual
+
+- Versión 1 terminada y probada en Linux. Pasan todas las pruebas, incluida la aceptación
+  sobre las dos muestras reales:
+  - **Cencosud** ("Reclamo cencosud DIC 26", 76 páginas): 35 facturas, 26 con documentos, 3 sin documentos,
+    y en Otros las mismas 6 del cuadro de la especificación (31404, 35190, 36023, 37685, 22245, 36809).
+  - **Grupo L** ("Reclamo grupo L 28_11", 20 páginas): 18 facturas y 2 notas de crédito propias, cada una
+    con la factura que corrige (`Factura: FAC A0001200046153`). El CSV esperado lo armó Claude mirando las
+    imágenes: el usuario todavía tiene que confirmarlo.
+- Instalación en Windows con `instalar.bat` / `procesar.bat` / `procesar_nocturno.bat` y el comando
+  `python -m clasificador verificar`. **Nunca se probó en un Windows real.**
+- El usuario lo instaló en su PC y "no hace nada". **Pendiente diagnosticar**: correr `verificar` y
+  `procesar` desde una consola y ver qué muestran. Causas probables: los PDF están sueltos en la carpeta
+  madre en vez de en una subcarpeta por lote, las carpetas de `config.yaml` no coinciden, o falló
+  `instalar.bat` (Python sin PATH, Tesseract sin idioma español).
+
+## Decisiones tomadas
+
+- Todo corre local, sin IA y sin consumir tokens. No se usa MarkItDown para el OCR: con estos escaneos
+  (imágenes sin capa de texto) no extrae nada, y su plugin `markitdown-ocr` usa una IA de visión
+  (tokens y datos a la nube). Idea pendiente: agregar una capa de texto OCR (Tesseract) a los PDF de salida
+  para poder buscarlos y para que MarkItDown/Claude lean texto en vez de imágenes.
+- Los escaneos, Excel y fotos reales nunca van al repositorio (`.gitignore`). Las muestras para las pruebas
+  van en `tests/muestras/<lote>/` en la PC.
+- Formato de número `0012-000NNNNN`. Lote = una subcarpeta de la carpeta madre.
+- Las subcarpetas "Con/Sin parte de recepcion" son solo pistas para avisos.
+- Número anotado por el cliente con un dígito de menos ("120004301" para la 44301), escaneado justo después
+  de esa factura: se asocia sin mandar a Otros, pero queda anotado (`tolerar_digito_faltante`). Es un
+  criterio a confirmar con el usuario.
+- Destino final: el usuario quiere instalarlo en la PC del **servidor** (siempre prendida), donde
+  probablemente está Tango. Recomendación: carpetas compartidas `\\SERVIDOR\Escaneos` y
+  `\\SERVIDOR\Escaneos_Salida`, el escáner guardando a carpeta de red, tarea nocturna "ejecutar aunque no
+  haya sesión iniciada", un usuario propio con permisos mínimos y aprobación de quien administra el
+  servidor. No exponer Escritorio remoto a internet (usar VPN). No desarrollar directo sobre ese servidor.
+
+## Datos de contexto
+
+- Emisor: Industrias Alimenticias Song S.A., CUIT 30-65558762-0, punto de venta 12.
+- El Excel de cuenta corriente de Tango (`cta_cte.xlsx`: COD_CLI, RAZON_SOC, FECHA, T_COMP, N_COMP como
+  `A0001200042869`, FECHA_VTO, FECHA_APL, TCOMP_APL, NCOMP_APL, IMPORTE, IMP_CTA) solo trae comprobantes con
+  saldo (las facturas cobradas no aparecen) y no trae CUIT. Las NC "IMPUTADO" aparecen debajo de su factura;
+  las "A CUENTA" no están vinculadas a ninguna. Para validar contra Tango conviene un informe de
+  comprobantes emitidos o el Libro IVA Ventas.
+- Comprobante Recepción Cencosud: la columna "unidades" cuenta bolsas para la verdura (los kilos están en la
+  última columna), así que su total no se compara directo con las cantidades de la factura.
+
+## Pendiente / ideas
+
+1. Diagnosticar la instalación en la PC del usuario.
+2. Confirmar el CSV esperado de Grupo L y el criterio del dígito faltante.
+3. Capa de texto OCR en los PDF de salida (búsqueda en Windows, menos tokens).
+4. Validación contra un listado exportado de Tango (solo lectura).
+5. Comparar cantidades facturadas contra recibidas (Comprobante Recepción / partes), con una tabla de
+   equivalencias entre códigos propios y de Cencosud (p. ej. 10513 ↔ 31911463007).
+6. Carpetas Año/Mes/Quincena/Día, otros clientes y tipos de documento, IA local (Ollama) para casos
+   ilegibles.

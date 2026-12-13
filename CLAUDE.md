@@ -1,7 +1,8 @@
 # songscan
 
 Clasificador de comprobantes escaneados para una revendedora de frutas y verduras que factura con
-Tango Gestión. Especificación completa: `docs/especificacion_clasificador.md`. Contexto del proyecto
+Tango Gestión. Especificación completa: `docs/especificacion_clasificador.md`. Estado, decisiones y
+pendientes de la sesión anterior: `docs/historial_sesion.md` (leerlo primero). Contexto del proyecto
 general (archivo digital, Tango, etapas): `docs/contexto_digitalizacion.txt`.
 
 ## Reglas que no se negocian
