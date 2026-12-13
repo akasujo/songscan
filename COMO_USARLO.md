@@ -25,8 +25,15 @@
    `C:\Escaneos\Reclamo cencosud DIC 26` o `C:\Escaneos\2026-12-12`.
    - Primero la factura (ORIGINAL y/o DUPLICADO) y después sus documentos: partes, RECADV, notas de crédito.
    - No hace falta separar en "con parte" y "sin parte": el programa clasifica por contenido.
-2. Doble clic en **`procesar.bat`**. Procesa todas las subcarpetas nuevas o que cambiaron.
-   Tarda alrededor de 2 segundos por página.
+2. Abrir el acceso directo **"Clasificador de comprobantes"** del escritorio (lo crea `instalar.bat`;
+   también se abre con `abrir_clasificador.bat`). En la ventana:
+   - A la izquierda están las tandas con su estado. Elegir una y tocar **Procesar seleccionadas**,
+     o **Procesar todas las pendientes**. La barra de abajo muestra el avance (unos 2-3 segundos por página).
+   - **Nueva tanda desde archivos…** copia los PDF elegidos a una tanda nueva (los originales no se tocan).
+   - A la derecha aparecen las facturas: rojo = con problemas, amarillo = sin documentos.
+     **Doble clic abre el PDF.** Las pestañas *Problemas y avisos* y *Registro* muestran el LEEME y el log.
+
+   Sin ventana: doble clic en **`procesar.bat`** procesa todas las subcarpetas nuevas o que cambiaron.
 3. Revisar en la carpeta de salida, dentro de la carpeta del lote:
    - `Con documentos` y `Sin documentos`: un PDF por factura, con el número como nombre.
    - **`Otros`**: lo que hay que mirar a mano, con el archivo **"LEEME - Problemas de cada factura.txt"**

@@ -90,7 +90,9 @@ def _trabajo(args):
 
 
 def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None = None,
-                      aviso: Callable[[str], None] = print) -> list[Pagina]:
+                      aviso: Callable[[str], None] = print,
+                      progreso: Callable[[int, int], None] | None = None) -> list[Pagina]:
+    """`progreso(hechas, total)` se llama después de cada página analizada (para la ventana)."""
     pendientes, resultados = [], {}
     for e in entradas:
         for i in range(e.paginas):
@@ -104,18 +106,21 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
     if pendientes:
         aviso(f"Analizando {len(pendientes)} páginas ({len(resultados)} ya estaban analizadas)...")
         os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
+        def guardar(n: int, p: Pagina) -> None:
+            resultados[(p.archivo, p.pagina)] = p
+            if cache:
+                cache.guardar(p)
+            if progreso:
+                progreso(n, len(pendientes))
+
         if cfg.procesos > 1 and len(pendientes) > 1:
             with ProcessPoolExecutor(cfg.procesos, mp_context=mp.get_context("spawn")) as ex:
-                for p in ex.map(_trabajo, pendientes):
-                    resultados[(p.archivo, p.pagina)] = p
-                    if cache:
-                        cache.guardar(p)
+                for n, p in enumerate(ex.map(_trabajo, pendientes), 1):
+                    guardar(n, p)
         else:
-            for t in pendientes:
-                p = _trabajo(t)
-                resultados[(p.archivo, p.pagina)] = p
-                if cache:
-                    cache.guardar(p)
+            for n, t in enumerate(pendientes, 1):
+                guardar(n, _trabajo(t))
         if cache:
             cache.escribir()
     return [resultados[(e.rel, i)] for e in entradas for i in range(e.paginas)]

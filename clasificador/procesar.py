@@ -42,7 +42,8 @@ def _limpiar_salida_anterior(destino: Path, manifiesto: dict) -> None:
 
 
 def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False,
-                  aviso: Callable[[str], None] = print) -> tuple[Resultado | None, Path]:
+                  aviso: Callable[[str], None] = print,
+                  progreso: Callable[[int, int], None] | None = None) -> tuple[Resultado | None, Path]:
     entrada, salida = Path(entrada).resolve(), Path(salida).resolve()
     if salida == entrada or entrada in salida.parents:
         raise ValueError("La carpeta de salida no puede estar dentro de la de entrada.")
@@ -73,7 +74,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         return None, destino
 
     cache = Cache(salida / ".cache_analisis.json")
-    paginas = analizar_entradas(entradas, cfg, cache, aviso)
+    paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso)
     tipos = cargar_catalogo(cfg.catalogo)
     res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
 
