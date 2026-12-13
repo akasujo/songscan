@@ -5,7 +5,7 @@ cd /d "%~dp0"
 echo.
 echo === Instalando el clasificador de comprobantes ===
 echo.
-where py >nul 2>nul
+py -3 --version >nul 2>nul
 if errorlevel 1 (
   echo No se encontro Python. Instalarlo desde https://www.python.org/downloads/
   echo marcando la opcion "Add python.exe to PATH", y volver a ejecutar este archivo.

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from pathlib import Path
 
 import numpy as np
 import pytesseract
@@ -14,15 +15,23 @@ RUTAS_WINDOWS = (r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                  r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")
 
 
+# Carpeta de idiomas propia del proyecto. Permite agregar el español sin permisos
+# de administrador (la de "Program Files" no se puede escribir con un usuario común).
+TESSDATA_LOCAL = Path(__file__).resolve().parent.parent / "tessdata"
+
+
 def configurar(tesseract_cmd: str = "") -> None:
     """Usa la ruta de config.yaml; si está vacía, busca Tesseract en el PATH y en
-    las carpetas donde lo deja el instalador de Windows."""
+    las carpetas donde lo deja el instalador de Windows. Si existe la carpeta
+    `tessdata` del proyecto con el español, usa esa para los idiomas."""
     import os
     import shutil
     if not tesseract_cmd and not shutil.which("tesseract"):
         tesseract_cmd = next((r for r in RUTAS_WINDOWS if os.path.exists(r)), "")
     if tesseract_cmd:
         pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+    if (TESSDATA_LOCAL / "spa.traineddata").exists():
+        os.environ["TESSDATA_PREFIX"] = str(TESSDATA_LOCAL)
 
 
 def normalizar(texto: str) -> str:
