@@ -33,6 +33,8 @@ import customtkinter as ctk
 from . import tango
 from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
+from .escaneo import listar
+from .lotes import Candado, YaEnProceso, dia_de_escaneo, nombre_lote_dia
 from .procesar import MANIFIESTO, VERSION_SALIDA, procesar_lote
 
 try:  # arrastrar y soltar archivos desde el Explorador
@@ -65,6 +67,7 @@ ESTADOS = {
     "esperando": ("Recibiendo archivos…", AZUL, AZUL_CLARO),
     "pendiente": ("Sin procesar", AMARILLO, AMARILLO_CLARO),
     "en_cola": ("En espera", AZUL, AZUL_CLARO),
+    "ocupado": ("Esperando otro proceso", AZUL, AZUL_CLARO),
     "procesando": ("Procesando…", "#ffffff", AZUL),
     "lista": ("Lista", VERDE, VERDE_CLARO),
     "problemas": ("Lista · revisar", ROJO, ROJO_CLARO),
@@ -92,6 +95,8 @@ class Tanda:
     progreso: tuple[int, int] = (0, 0)
     mensaje: str = ""
     filas: list[dict] = field(default_factory=list)
+    no_antes: float = 0.0              # si otro proceso tenía el candado, cuándo reintentar
+    archivos: list[str] | None = None  # tanda del día: nombres de los PDF sueltos en la carpeta de escaneos
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -426,47 +431,56 @@ class App(*Base):
             return
         ahora = time.time()
         vistas = set()
-        sueltos = 0
+        sueltos: dict[str, list[Path]] = {}
         for d in sorted(self.madre.iterdir(), key=lambda p: p.name.lower()):
             if not d.is_dir():
-                sueltos += _es_pdf(d)
+                if _es_pdf(d):  # lo que el escáner deja suelto: una tanda por día de escaneo
+                    sueltos.setdefault(nombre_lote_dia(dia_de_escaneo(d)), []).append(d)
+                continue
+            if d.name.startswith("."):
                 continue
             vistas.add(d.name)
-            pdfs = [p for p in d.rglob("*") if _es_pdf(p)]
-            datos = [(p, p.stat()) for p in pdfs]
-            # La fecha de creación es cuando el archivo llegó a esta carpeta (una copia conserva la
-            # fecha de modificación vieja), así que se usa la más nueva de las dos.
-            firma = tuple(sorted((str(p.relative_to(d)), s.st_size,
-                                  int(max(s.st_mtime, getattr(s, "st_birthtime", s.st_ctime))))
-                                 for p, s in datos))
-            t = self.tandas.get(d.name)
-            if t is None:
-                t = self.tandas[d.name] = Tanda(d.name, d)
-            t.n_pdf, t.firma = len(pdfs), firma
-            t.ultimo_cambio = max((x[2] for x in firma), default=0)
-            if t.estado in ("en_cola", "procesando"):
+            self._actualizar_tanda(d.name, d, [p for p in d.rglob("*") if _es_pdf(p)], d, ahora)
+        for nombre, pdfs in sueltos.items():
+            if nombre in vistas:  # una subcarpeta con el mismo nombre tiene prioridad
                 continue
-            destino = self.salida / d.name
-            if not pdfs:
-                t.estado = "vacia"
-            elif t.intentada is not None:
-                if t.intentada != firma:  # llegaron o cambiaron archivos desde la última vez
-                    t.intentada = None
-                    self._estado_nuevo(t, ahora)
-            else:
-                man = destino / MANIFIESTO
-                if man.exists() and man.stat().st_mtime >= t.ultimo_cambio and self._version_ok(man):
-                    self._marcar_lista(t)
-                else:
-                    self._estado_nuevo(t, ahora)
+            vistas.add(nombre)
+            self._actualizar_tanda(nombre, self.madre, pdfs, self.madre, ahora, archivos=True)
         for nombre in list(self.tandas):
             if nombre not in vistas and self.tandas[nombre].estado not in ("en_cola", "procesando"):
                 del self.tandas[nombre]
         self._dibujar_tandas()
-        if sueltos and not self.trabajando:
-            self._estado(f"⚠  Hay {sueltos} PDF sueltos en {self.madre}. Arrastralos a la ventana o ponelos "
-                         "en una subcarpeta para que se procesen.")
         self._arrancar()
+
+    def _actualizar_tanda(self, nombre: str, ruta: Path, pdfs: list[Path], base: Path, ahora: float,
+                          archivos: bool = False) -> None:
+        datos = [(p, p.stat()) for p in pdfs]
+        # La fecha de creación es cuando el archivo llegó a esta carpeta (una copia conserva la
+        # fecha de modificación vieja), así que se usa la más nueva de las dos.
+        firma = tuple(sorted((str(p.relative_to(base)), s.st_size,
+                              int(max(s.st_mtime, getattr(s, "st_birthtime", s.st_ctime))))
+                             for p, s in datos))
+        t = self.tandas.get(nombre)
+        if t is None:
+            t = self.tandas[nombre] = Tanda(nombre, ruta)
+        t.n_pdf, t.firma = len(pdfs), firma
+        t.archivos = sorted(p.name for p in pdfs) if archivos else None
+        t.ultimo_cambio = max((x[2] for x in firma), default=0)
+        if t.estado in ("en_cola", "procesando") or ahora < t.no_antes:
+            return
+        destino = self.salida / nombre
+        if not pdfs:
+            t.estado = "vacia"
+        elif t.intentada is not None:
+            if t.intentada != firma:  # llegaron o cambiaron archivos desde la última vez
+                t.intentada = None
+                self._estado_nuevo(t, ahora)
+        else:
+            man = destino / MANIFIESTO
+            if man.exists() and man.stat().st_mtime >= t.ultimo_cambio and self._version_ok(man):
+                self._marcar_lista(t)
+            else:
+                self._estado_nuevo(t, ahora)
 
     def _version_ok(self, man: Path) -> bool:
         """La tanda se armó con la forma de carpetas actual (si no, se rehace sola)."""
@@ -510,15 +524,23 @@ class App(*Base):
         self.barra.set(0)
         self.barra.pack(side="right", padx=14)
         self._estado(f"⏳  Procesando «{nombre}»…")
-        threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar), daemon=True).start()
+        threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos), daemon=True).start()
 
-    def _trabajo(self, nombre: str, ruta: Path, forzar: bool) -> None:
+    def _trabajo(self, nombre: str, ruta: Path, forzar: bool, archivos: list[str] | None = None) -> None:
         m = self.mensajes
+        aviso = lambda txt: m.put(("log", txt))  # noqa: E731
         try:
-            res, _ = procesar_lote(ruta, self.salida, self.cfg, forzar=forzar,
-                                   aviso=lambda txt: m.put(("log", txt)),
-                                   progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))))
+            with Candado(self.salida):  # ni la tarea nocturna ni otra PC procesan al mismo tiempo
+                extra = {}
+                if archivos is not None:  # tanda del día: los PDF sueltos de ese día
+                    nombres = set(archivos)
+                    extra = {"nombre": nombre, "entradas": [e for e in listar(ruta, recursivo=False, aviso=aviso)
+                                                            if e.rel in nombres]}
+                res, _ = procesar_lote(ruta, self.salida, self.cfg, forzar=forzar, aviso=aviso,
+                                       progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))), **extra)
             m.put(("fin", (nombre, "ok" if res else "nada", "")))
+        except YaEnProceso as e:
+            m.put(("fin", (nombre, "ocupado", str(e))))
         except Exception as e:  # una tanda con problemas no frena a las demás
             m.put(("log", traceback.format_exc()))
             m.put(("fin", (nombre, "error", str(e))))
@@ -550,6 +572,12 @@ class App(*Base):
         self.barra.pack_forget()
         t = self.tandas.get(nombre)
         if t:
+            if resultado == "ocupado":  # se reintenta sola en la próxima revisión de la carpeta
+                t.estado, t.mensaje, t.intentada = "ocupado", error, None
+                t.no_antes = time.time() + 60
+                self._estado(f"⏳  «{nombre}» espera: {error}")
+                self._dibujar_tarjeta(t)
+                return self._arrancar()
             if resultado == "error":
                 t.estado, t.mensaje = "error", error
                 self._estado(f"❌  Error al procesar «{nombre}»: {error}")

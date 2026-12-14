@@ -35,6 +35,9 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
   la salida, vence a las 12 h) evita dos corridas a la vez; `.archivos.json` recuerda hash y páginas por
   ruta+tamaño+fecha para no releer todo cada noche. Probado con las dos muestras sueltas: mismo resultado
   que por separado, salvo la 36809, que solo iba a Otros por la pista de la subcarpeta "Con parte".
+  La ventana (`app.py`) muestra los PDF sueltos como tandas "Escaneo AAAA-MM-DD" y también toma el
+  candado: si la tarea nocturna está corriendo, la tanda queda "Esperando otro proceso" y reintenta
+  cada minuto. Probado en Linux con pantalla virtual; falta probarlo en Windows.
 - Rendimiento medido (Linux, 4 núcleos): ≈2,4 s por página, ≈300 MB de RAM por proceso.
 - Las subcarpetas "Con/Sin parte de recepcion" son solo pistas para avisos.
 - Número anotado por el cliente con un dígito de menos ("120004301" para la 44301), escaneado justo después
