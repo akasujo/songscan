@@ -20,7 +20,7 @@ from .reportar import escribir_indice, escribir_leeme, escribir_log
 MANIFIESTO = ".manifiesto.json"
 # Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
 # 2: facturas sin problemas en Día / Cliente (antes "Con documentos" / "Sin documentos").
-VERSION_SALIDA = 2
+VERSION_SALIDA = 3
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -87,7 +87,8 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     facturas_tango, firma_tango = tango.cargar(salida)  # solo lectura del Excel exportado de Tango
     firmas = firmas_catalogo(cfg.catalogo)
     if (not forzar and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA
-            and manifiesto.get("tango", "") == firma_tango and catalogo_vigente(manifiesto, firmas)):
+            and manifiesto.get("tango", "") == firma_tango and catalogo_vigente(manifiesto, firmas)
+            and not facturas_aparecidas(manifiesto, salida, lote)):
         aviso(f"El lote \"{lote}\" ya está procesado y no cambió: no se hace nada (usar --forzar para rehacerlo).")
         return None, destino
 
@@ -122,6 +123,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         "tango": firma_tango, "archivos_entrada": [e.rel for e in entradas],
         "catalogo": {t: firma_de_tipo(t, firmas) for t in sorted({p.tipo for p in paginas})},
         "archivos": sorted(str(p.relative_to(destino)) for p in creados),
+        "notas_sin_factura": sorted({_ref_nota(g) for g in res.grupos if g.sin_factura} - {None}),
     })
     for e in entradas:
         registro[e.hash] = lote
@@ -142,18 +144,19 @@ def catalogo_vigente(manifiesto: dict, firmas: dict[str, str]) -> bool:
     return all(firma_de_tipo(t, firmas) == f for t, f in usados.items())
 
 
-def _ubicar_facturas_de_notas(res: Resultado, salida: Path, lote: str) -> None:
-    """Para cada nota de crédito o débito que va sola, busca su factura en las tandas ya procesadas
-    y anota dónde está, para encontrarla rápido."""
-    sueltas = {}
-    for g in res.grupos:
-        if g.es_nota:
-            for o in g.observaciones:
-                m = re.match(r"Corrige la factura (\S+), que no está en este lote\.$", o)
-                if m:
-                    sueltas.setdefault(m.group(1), []).append((g, o))
-    if not sueltas:
-        return
+_PENDIENTE = re.compile(r"Corrige la factura (\S+), que no está en este lote\.$")
+
+
+def _ref_nota(g) -> str | None:
+    for o in g.observaciones:
+        m = re.match(r"Corrige la factura (\S+),", o)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _facturas_de_otras_tandas(salida: Path, lote: str):
+    """(tanda, fila del índice) de cada factura de las otras tandas ya procesadas."""
     for indice in sorted(salida.glob("*/indice.csv")):
         if indice.parent.name == lote:
             continue
@@ -163,10 +166,40 @@ def _ubicar_facturas_de_notas(res: Resultado, salida: Path, lote: str) -> None:
         except OSError:
             continue
         for fila in filas:
-            for g, o in sueltas.get(fila.get("numero", ""), []):
-                donde = f"{indice.parent.name}/{fila.get('ruta_salida', '')}".rstrip("/")
-                g.observaciones[g.observaciones.index(o)] = (
-                    f"Corrige la factura {fila['numero']}, que está en la tanda «{indice.parent.name}» ({donde}).")
+            if not fila.get("numero", "").startswith(("NC ", "ND ")):
+                yield indice.parent.name, fila
+
+
+def facturas_aparecidas(manifiesto: dict, salida: Path, lote: str) -> bool:
+    """Alguna nota que quedó en «NC sin factura» ya tiene su factura en otra tanda: hay que rehacer
+    este lote para que la nota vaya a la carpeta del cliente con la ubicación de su factura."""
+    buscadas = set(manifiesto.get("notas_sin_factura") or [])
+    return bool(buscadas) and any(f.get("numero") in buscadas for _, f in _facturas_de_otras_tandas(salida, lote))
+
+
+def _ubicar_facturas_de_notas(res: Resultado, salida: Path, lote: str) -> None:
+    """Para cada nota de crédito o débito que va sola, busca su factura en las tandas ya procesadas
+    y anota dónde está. Si no está en ninguna, la nota va a la carpeta «NC sin factura»."""
+    sueltas = {}
+    for g in res.grupos:
+        if g.es_nota and not g.tiene_problemas:
+            for o in g.observaciones:
+                m = _PENDIENTE.match(o)
+                if m:
+                    sueltas.setdefault(m.group(1), []).append((g, o))
+    if not sueltas:
+        return
+    for tanda, fila in _facturas_de_otras_tandas(salida, lote):
+        for g, o in sueltas.pop(fila.get("numero", ""), []):
+            donde = f"{tanda}/{fila.get('ruta_salida', '')}".rstrip("/")
+            g.observaciones[g.observaciones.index(o)] = (
+                f"Corrige la factura {fila['numero']}, que está en la tanda «{tanda}» ({donde}).")
+    for numero, notas in sueltas.items():
+        for g, o in notas:
+            g.sin_factura = True
+            g.observaciones[g.observaciones.index(o)] = (
+                f"Corrige la factura {numero}, que no está en este lote ni en las tandas anteriores. "
+                "Cuando se escanee, la nota pasa sola a la carpeta del cliente.")
 
 
 def _cruzar_con_tango(res: Resultado) -> None:
@@ -196,5 +229,8 @@ def resumir(res: Resultado) -> list[str]:
     lineas = [f"Facturas: {len(facturas)} (con documentos: {con}, sin documentos: {sin}, con problemas: {otros})"]
     if notas:
         lineas.append(f"Notas de crédito/débito sin su factura en esta tanda (van en su propio PDF): {len(notas)}")
+        sin = sum(1 for g in notas if g.sin_factura)
+        if sin:
+            lineas.append(f"  De esas, {sin} sin factura escaneada todavía: van a la carpeta «NC sin factura».")
     lineas.append(f"Documentos sin asociar: {len(res.sin_asignar)}. Otros (listados, etc.): {len(res.otros)}")
     return lineas

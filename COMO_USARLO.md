@@ -65,7 +65,9 @@
      normal para muchos clientes y no se marca como problema.
    - Una **nota de crédito o débito** cuya factura se escaneó otro día va en su propio PDF
      (`NC 0012-00009356.pdf`), en la carpeta del cliente. En el índice figura qué factura corrige y en
-     qué tanda está.
+     qué tanda está. Si su factura no está en ninguna tanda escaneada, la nota va a la carpeta
+     **`NC sin factura`** de su tanda; cuando se escanee la factura, la tanda se rehace sola y la nota
+     pasa a la carpeta del cliente.
    - **Buscar:** en la barra de arriba de la ventana se escribe el número de factura (sin ceros
      adelante, por ejemplo `45570`), el de un parte, RECADV o remito, la orden de compra o la sucursal.
      Busca en todas las tandas y muestra cada factura con sus documentos y el botón para abrir el PDF.

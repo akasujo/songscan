@@ -41,8 +41,9 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
 - La mayoría de los clientes (p. ej. South) solo tienen la factura y, a veces, una NC o ND. Antes, una NC
   cuya factura no estaba en el lote se pegaba a la factura escaneada justo antes y la mandaba a Otros. Ahora
   va sola en "NC 0012-000NNNNN.pdf" (Día/Cliente), con la ubicación de su factura si ya se procesó.
-  Probado con Grupo L separando las NC en otro día. Pendiente a decidir con el usuario: agregar además la
-  nota al PDF de la factura de la otra tanda.
+  Probado con Grupo L separando las NC en otro día. Decidido por el usuario: no se agrega al PDF de la
+  factura; si la factura no está en ninguna tanda anterior, la nota va a "NC sin factura" (y la tanda se
+  rehace sola cuando aparece la factura: `notas_sin_factura` en el manifiesto, `facturas_aparecidas`).
 - Rendimiento medido (Linux, 4 núcleos): ≈2,4 s por página, ≈300 MB de RAM por proceso.
 - Las subcarpetas "Con/Sin parte de recepcion" son solo pistas para avisos.
 - Número anotado por el cliente con un dígito de menos ("120004301" para la 44301), escaneado justo después

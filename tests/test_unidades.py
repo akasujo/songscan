@@ -188,6 +188,32 @@ def test_nota_de_otro_lote_no_se_pega_a_la_factura_anterior(tipos):
     assert not res.sin_asignar
 
 
+def test_nota_sin_factura_va_a_su_carpeta_y_vuelve_cuando_aparece(tipos, tmp_path):
+    """Una NC cuya factura no está en ninguna tanda va a «NC sin factura»; cuando se procesa la tanda
+    con su factura, la tanda de la nota queda vieja y al rehacerla la nota pasa a Día/Cliente."""
+    from clasificador.exportar import NOTAS_SIN_FACTURA, carpeta_grupo
+    from clasificador.procesar import _ref_nota, _ubicar_facturas_de_notas, facturas_aparecidas
+
+    def nota_sola():
+        res = agrupar([_nota("1_0001.pdf", "0012-00009400", "0012-00041000")], tipos, PISTAS)
+        _ubicar_facturas_de_notas(res, tmp_path, "Escaneo 2026-12-13")
+        return res.grupos[0]
+
+    g = nota_sola()
+    assert g.sin_factura and carpeta_grupo(g).name == NOTAS_SIN_FACTURA and not g.problemas
+    man = {"notas_sin_factura": [_ref_nota(g)]}
+    assert not facturas_aparecidas(man, tmp_path, "Escaneo 2026-12-13")
+
+    otra = tmp_path / "Escaneo 2026-12-15"
+    otra.mkdir()
+    (otra / "indice.csv").write_text("numero;ruta_salida\n0012-00041000;2026-12-10/SOUTH/0012-00041000.pdf\n",
+                                     encoding="utf-8-sig")
+    assert facturas_aparecidas(man, tmp_path, "Escaneo 2026-12-13")
+    g = nota_sola()
+    assert not g.sin_factura and carpeta_grupo(g).name != NOTAS_SIN_FACTURA
+    assert any("Escaneo 2026-12-15" in o for o in g.observaciones)
+
+
 def test_nota_sin_factura_legible_va_a_revisar(tipos):
     res = agrupar([_fac("1_0001.pdf", "0012-00050001", carpeta=""),
                    _nota("1_0002.pdf", "0012-00009401", None)], tipos, PISTAS)

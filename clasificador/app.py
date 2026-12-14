@@ -36,7 +36,7 @@ from .exportar import nombre_libre
 from .escaneo import listar
 from .lotes import Candado, YaEnProceso, dia_de_escaneo, nombre_lote_dia
 from .catalogo import firmas_catalogo
-from .procesar import MANIFIESTO, VERSION_SALIDA, catalogo_vigente, procesar_lote
+from .procesar import MANIFIESTO, VERSION_SALIDA, catalogo_vigente, facturas_aparecidas, procesar_lote
 
 try:  # arrastrar y soltar archivos desde el Explorador
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -518,7 +518,8 @@ class App(*Base):
             cache[man] = (mtime, _leer_json(man))
         datos = cache[man][1]
         return (datos.get("version_salida") == VERSION_SALIDA
-                and catalogo_vigente(datos, firmas_catalogo(self.cfg.catalogo)))
+                and catalogo_vigente(datos, firmas_catalogo(self.cfg.catalogo))
+                and not facturas_aparecidas(datos, self.salida, man.parent.name))
 
     def _estado_nuevo(self, t: Tanda, ahora: float) -> None:
         if ahora - t.ultimo_cambio < ESPERA:
@@ -928,7 +929,9 @@ class App(*Base):
         color, fondo, texto = {"Con problemas": (ROJO, ROJO_CLARO, "Revisar"),
                                "Sin documentos": (AMARILLO, AMARILLO_CLARO, "Sin documentos"),
                                "Con documentos": (VERDE, VERDE_CLARO, "Completa"),
-                               "Nota sola": (AZUL, AZUL_CLARO, "Nota (factura en otra tanda)")}[clase]
+                               "Nota sola": (AZUL, AZUL_CLARO, "Nota (factura en otra tanda)"
+                                             if "está en la tanda" in f.get("motivo", "")
+                                             else "NC sin factura (todavía no se escaneó)")}[clase]
         borde = ctk.CTkFrame(self.resultados, fg_color="white", corner_radius=12, border_width=1,
                              border_color="#dfe3e1")
         borde.pack(fill="x", padx=6, pady=5)

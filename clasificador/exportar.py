@@ -9,6 +9,7 @@ from .agrupar import Resultado
 from .modelos import Documento, Grupo, Pagina
 
 OTROS = "Otros"
+NOTAS_SIN_FACTURA = "NC sin factura"
 SIN_FECHA = "Sin fecha"
 SIN_CLIENTE = "Sin cliente"
 _PROHIBIDOS = '<>:"/\\|?*'
@@ -22,9 +23,12 @@ def nombre_carpeta(texto: str) -> str:
 
 
 def carpeta_grupo(g: Grupo) -> Path:
-    """Facturas sin problemas: Día / Cliente. Las que hay que revisar: Otros."""
+    """Facturas sin problemas: Día / Cliente. Las que hay que revisar: Otros. Las notas de crédito o
+    débito cuya factura no se escaneó todavía: NC sin factura."""
     if g.tiene_problemas:
         return Path(OTROS)
+    if g.sin_factura:
+        return Path(NOTAS_SIN_FACTURA)
     f = g.factura
     cliente = nombre_carpeta(f.cliente or "") or (f"CUIT {f.cuit_receptor}" if f.cuit_receptor else SIN_CLIENTE)
     return Path(f.fecha or SIN_FECHA) / cliente

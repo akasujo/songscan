@@ -19,7 +19,7 @@ from pathlib import Path
 from .config import cargar_config
 from .escaneo import listar
 from .lotes import Candado, YaEnProceso, lotes_por_dia
-from .procesar import _escribir_json, _leer_json, procesar_lote
+from .procesar import MANIFIESTO, _escribir_json, _leer_json, facturas_aparecidas, procesar_lote
 
 
 def verificar(cfg) -> int:
@@ -142,6 +142,17 @@ def _procesar(args, cfg, madre: Path | None, salida: Path) -> int:
         except Exception as e:
             errores += 1
             print(f"ERROR en el lote {nombre}: {e}", file=sys.stderr)
+    # Una NC que quedó en «NC sin factura» porque su factura se escaneó en una tanda que se procesó
+    # después en esta misma corrida: se rehace su tanda (procesar_lote no hace nada si no hace falta).
+    for nombre, kw in trabajos:
+        man = _leer_json(salida / nombre / MANIFIESTO)
+        if man.get("notas_sin_factura") and facturas_aparecidas(man, salida, nombre):
+            print(f"== Lote: {nombre} (llegó la factura de una nota)")
+            try:
+                procesar_lote(salida=salida, cfg=cfg, espera_min=espera, memo=memo, **kw)
+            except Exception as e:
+                errores += 1
+                print(f"ERROR en el lote {nombre}: {e}", file=sys.stderr)
     # olvidar los archivos que ya no existen, para que el memo no crezca para siempre
     memo = {k: v for k, v in memo.items() if Path(k).exists()}
     _escribir_json(ruta_memo, memo)

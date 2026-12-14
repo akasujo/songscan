@@ -106,6 +106,7 @@ class Grupo:
     problemas: list[str] = field(default_factory=list)
     observaciones: list[str] = field(default_factory=list)
     tango: Optional[object] = None  # FacturaTango, si figura en la cuenta corriente de Tango
+    sin_factura: bool = False       # nota cuya factura no está en este lote ni en las tandas anteriores
 
     @property
     def factura(self) -> Pagina:
