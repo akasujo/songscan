@@ -2,15 +2,18 @@
 
 ## Instalación (una sola vez)
 
-1. **Python.** Bajarlo de <https://www.python.org/downloads/> e instalarlo.
-   En la primera pantalla, marcar **"Add python.exe to PATH"**.
-2. **Tesseract (el OCR).** Bajar el instalador de <https://github.com/UB-Mannheim/tesseract/wiki>
-   (el archivo `tesseract-ocr-w64-setup-....exe`). Durante la instalación, en
-   **"Additional language data"**, marcar **Spanish**. Dejar la carpeta que propone.
-3. **El programa.** Descomprimir `songscan_v1.zip` en una carpeta fija, por ejemplo `C:\songscan`.
-4. Hacer doble clic en **`instalar.bat`**. Tarda unos minutos y al final muestra una verificación:
-   tiene que decir **"Todo listo."**.
-5. Abrir **`config.yaml`** con el Bloc de notas y revisar las dos carpetas:
+1. **Bajar el programa** a una carpeta fija, por ejemplo `C:\songscan`. Hay dos formas:
+   - con Git instalado, en PowerShell: `cd C:\` y después `git clone https://github.com/akasujo/songscan`;
+   - o en <https://github.com/akasujo/songscan>: botón verde **Code → Download ZIP**, y descomprimirlo
+     en `C:\songscan`.
+2. Hacer doble clic en **`instalar.bat`**. Hace todo solo, con conexión a internet:
+   - instala Python y Tesseract (el lector de texto) si faltan; para Tesseract, Windows puede
+     pedir permiso: aceptar;
+   - baja el idioma español del OCR;
+   - instala las librerías y crea el acceso directo **"Clasificador de comprobantes"** en el escritorio.
+
+   Tarda unos minutos y al final tiene que decir **"Todo listo."**.
+3. Abrir **`config.yaml`** con el Bloc de notas y revisar las dos carpetas:
 
    ```yaml
    carpeta_madre: C:/Escaneos          # donde se guardan los escaneos
@@ -89,6 +92,13 @@ corriente, también salen con el nombre del cliente.
 Programador de tareas de Windows → **Crear tarea básica** → nombre "Clasificador" → Diariamente, a la
 hora elegida → **Iniciar un programa** → elegir `C:\songscan\procesar_nocturno.bat`.
 Lo que pasó en cada corrida queda en `C:\songscan\historial.txt`.
+
+## Actualizar el programa
+
+Cuando haya cambios nuevos en GitHub: cerrar la ventana del clasificador y, en PowerShell,
+`cd C:\songscan` y después `git pull`. Luego doble clic en `instalar.bat` (por si hay librerías
+nuevas). Las carpetas de escaneos y resultados no se tocan. Si se bajó como ZIP, bajarlo de nuevo y
+reemplazar la carpeta del programa.
 
 ## Si algo falla
 
