@@ -77,7 +77,7 @@ ESTADOS = {
 }
 
 COLUMNAS = (  # (columna de indice.csv, título, ancho)
-    ("numero", "Factura", 150), ("cliente", "Cliente", 140), ("sucursal", "Sucursal", 160),
+    ("numero", "Factura", 150), ("cliente", "Cliente", 215), ("sucursal", "Sucursal", 140),
     ("fecha", "Fecha", 90), ("importe", "Importe", 110), ("documentos_asociados", "Documentos", 300),
     ("tango", "Tango", 200), ("motivo", "Problema / observación", 380),
 )
