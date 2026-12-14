@@ -30,6 +30,14 @@ invalidar la caché.
 - `python -m pytest`: incluye la aceptación sobre las muestras reales (≈3 min). Tiene que dar el
   resultado del cuadro de la sección 6 de la especificación.
 
+## Versión del programa
+
+- Está en `clasificador/__init__.py` (`__version__`) y se ve en el título y el encabezado de la ventana.
+- En cada cambio que se sube: función nueva → subir el número del medio (1.2.0 → 1.3.0); arreglo sin
+  función nueva → subir el último (1.2.0 → 1.2.1). Después del push, crear y subir la etiqueta git
+  `vX.Y.Z` (`git tag vX.Y.Z` y `git push origin vX.Y.Z`).
+- No confundir con `VERSION_ANALISIS` / `VERSION_SALIDA`, que son internas (caché y carpetas).
+
 ## Decisiones tomadas
 
 - Formato de número: `0012-000NNNNN`.

@@ -30,7 +30,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import customtkinter as ctk
 
-from . import correcciones, resumen, tango
+from . import __version__, correcciones, resumen, tango
 from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
 from .escaneo import listar
@@ -225,7 +225,7 @@ class App(*Base):
             except OSError:
                 pass
 
-        self.title(TITULO)
+        self.title(f"{TITULO} — versión {__version__}")
         if icono().exists():  # customtkinter pone su ícono un rato después de abrir: se reemplaza luego
             self.after(300, lambda: self.iconbitmap(str(icono())))
         self.geometry("1360x820")
@@ -260,7 +260,9 @@ class App(*Base):
         cab.pack(fill="x")
         cab.pack_propagate(False)
         ctk.CTkLabel(cab, text="🧾  " + TITULO, text_color="white",
-                     font=(FUENTE, 20, "bold")).pack(side="left", padx=18)
+                     font=(FUENTE, 20, "bold")).pack(side="left", padx=(18, 6))
+        ctk.CTkLabel(cab, text=f"v{__version__}", text_color="#a5d6a7",
+                     font=(FUENTE, 11)).pack(side="left", pady=(8, 0))
         ctk.CTkButton(cab, text="⚙  Carpetas", width=110, fg_color="transparent", border_width=1,
                       border_color="#a5d6a7", hover_color=VERDE, command=self._configurar).pack(side="right", padx=14)
         ctk.CTkButton(cab, text="📊  Resumen mensual", width=150, fg_color="transparent", border_width=1,
