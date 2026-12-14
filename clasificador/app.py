@@ -77,7 +77,7 @@ ESTADOS = {
 }
 
 COLUMNAS = (  # (columna de indice.csv, título, ancho)
-    ("numero", "Factura", 125), ("cliente", "Cliente", 140), ("sucursal", "Sucursal", 160),
+    ("numero", "Factura", 150), ("cliente", "Cliente", 140), ("sucursal", "Sucursal", 160),
     ("fecha", "Fecha", 90), ("importe", "Importe", 110), ("documentos_asociados", "Documentos", 300),
     ("tango", "Tango", 200), ("motivo", "Problema / observación", 380),
 )
@@ -115,10 +115,33 @@ def _leer_indice(destino: Path) -> list[dict]:
         return []
 
 
+def _es_nota(f: dict) -> bool:
+    """Nota de crédito o débito que va sola (su factura se escaneó en otra tanda)."""
+    return f.get("numero", "")[:3] in ("NC ", "ND ")
+
+
+def _cantidades(filas: list[dict]) -> str:
+    """"18 facturas", "2 notas", "35 facturas y 1 nota"."""
+    notas = sum(1 for f in filas if _es_nota(f))
+    facturas = len(filas) - notas
+    partes = [f"{facturas} factura{'s' * (facturas != 1)}"] if facturas or not notas else []
+    if notas:
+        partes.append(f"{notas} nota{'s' * (notas != 1)}")
+    return " y ".join(partes)
+
+
 def _clase(f: dict) -> str:
     if f.get("estado") != "OK":
         return "Con problemas"
+    if _es_nota(f):
+        return "Nota sola"  # no es una factura sin documentos: no entra en esa cuenta
     return "Con documentos" if f.get("documentos_asociados") else "Sin documentos"
+
+
+def _titulo(f: dict) -> str:
+    """"Factura 0012-…", o "NC 0012-…" / "ND 0012-…" para una nota que va sola."""
+    n = f.get("numero", "")
+    return n if n[:3] in ("NC ", "ND ") else f"Factura {n}"
 
 
 def _importe_num(texto: str) -> float:
@@ -362,6 +385,8 @@ class App(*Base):
             n.pack(pady=(8, 0))
             c = ctk.CTkLabel(t, text=titulo, font=(FUENTE, 12), text_color=color)
             c.pack(pady=(0, 8))
+            if filtro == "Todas":
+                self.lbl_total = c
             for w in (t, n, c):
                 w.bind("<Button-1>", lambda e, f=filtro: self._filtrar(f))
                 w.configure(cursor="hand2")
@@ -400,6 +425,7 @@ class App(*Base):
         self.tabla.tag_configure("Con problemas", background=ROJO_CLARO)
         self.tabla.tag_configure("Sin documentos", background=AMARILLO_CLARO)
         self.tabla.tag_configure("Con documentos", background="white")
+        self.tabla.tag_configure("Nota sola", background=AZUL_CLARO)
         sy = ctk.CTkScrollbar(marco, command=self.tabla.yview)
         sx = ctk.CTkScrollbar(marco, orientation="horizontal", command=self.tabla.xview)
         self.tabla.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
@@ -588,7 +614,7 @@ class App(*Base):
             elif (self.salida / nombre / MANIFIESTO).exists():
                 self._marcar_lista(t)
                 prob = sum(1 for f in t.filas if _clase(f) == "Con problemas")
-                self._estado(f"✅  «{nombre}» lista: {len(t.filas)} facturas"
+                self._estado(f"✅  «{nombre}» lista: {_cantidades(t.filas)}"
                              + (f", {prob} para revisar." if prob else ", sin problemas."))
             else:
                 t.estado = "sin_nuevos"
@@ -653,7 +679,7 @@ class App(*Base):
             texto = f"{n} para revisar"
         w["insignia"].configure(text=f"  {texto}  ", text_color=color, fg_color=fondo)
         cuando = datetime.fromtimestamp(t.ultimo_cambio).strftime("%d/%m %H:%M") if t.ultimo_cambio else ""
-        facturas = f" · {len(t.filas)} facturas" if t.estado in ("lista", "problemas") else ""
+        facturas = f" · {_cantidades(t.filas)}" if t.estado in ("lista", "problemas") else ""
         w["info"].configure(text=f"{t.n_pdf} PDF{facturas} · {cuando}")
         w["marco"].configure(border_color=VERDE if t.nombre == self.seleccion else "white")
         if t.estado == "procesando":
@@ -684,7 +710,8 @@ class App(*Base):
         cuenta = {f: 0 for f in FILTROS}
         for f in t.filas:
             cuenta["Todas"] += 1
-            cuenta[_clase(f)] += 1
+            cuenta[_clase(f)] = cuenta.get(_clase(f), 0) + 1
+        self.lbl_total.configure(text="Comprobantes" if any(_es_nota(f) for f in t.filas) else "Facturas")
         for filtro, (_, lbl, _, _) in self.num.items():
             lbl.configure(text=str(cuenta[filtro]))
         if anterior != nombre:
@@ -695,7 +722,8 @@ class App(*Base):
             self.lbl_detalle.configure(text="Doble clic en una factura para abrir su PDF.", text_color=GRIS)
         self._filtrar(self.filtro.get())
         destino = self.salida / t.nombre
-        leeme = destino / LEEME
+        # El LEEME se guarda dentro de Otros (junto a lo que hay que revisar).
+        leeme = next((r for r in (destino / "Otros" / LEEME, destino / LEEME) if r.exists()), destino / LEEME)
         self._poner(self.txt_problemas, leeme.read_text(encoding="utf-8-sig", errors="replace")
                     if leeme.exists() else ("Sin problemas ni avisos. 👍" if t.filas else ""))
         log = destino / "log.txt"
@@ -760,7 +788,7 @@ class App(*Base):
         f = self._fila_elegida()
         if not f:
             return
-        partes = [f"Factura {f['numero']}", f.get("cliente", ""), f.get("sucursal", ""),
+        partes = [_titulo(f), f.get("cliente", ""), f.get("sucursal", ""),
                   f"$ {f['importe']}" if f.get("importe") else ""]
         texto = "  ·  ".join(p for p in partes if p)
         texto += f"\nDocumentos: {f.get('documentos_asociados') or 'ninguno'}"
@@ -848,6 +876,9 @@ class App(*Base):
                 return None
             if re.sub(r"\D", "", f.get("numero", "")).endswith(d):
                 return "factura"
+            m = re.search(r"Corrige la factura (\S+)", f.get("motivo", ""))
+            if m and re.sub(r"\D", "", m.group(1)).endswith(d):  # una NC/ND suelta de esa factura
+                return "nota de la factura"
             for campo, que in (("documentos_asociados", "documento"), ("numero_anotado_por_cliente", "documento"),
                                ("orden_compra", "orden de compra")):
                 for num in re.findall(r"\d[\d\-./]*\d|\d", f.get(campo, "")):
@@ -877,7 +908,9 @@ class App(*Base):
         self.vista_busqueda.pack(fill="both", expand=True)
         self.lbl_busqueda.configure(text=f"🔎  «{consulta}»")
         maximo = 40
-        sub = (f"{len(encontradas)} facturas encontradas" if len(encontradas) != 1 else "1 factura encontrada")
+        palabra = "comprobante" if any(_es_nota(f) for _, f, _ in encontradas) else "factura"
+        sub = (f"{len(encontradas)} {palabra}s encontrad{'o' if palabra == 'comprobante' else 'a'}s"
+               if len(encontradas) != 1 else f"1 {palabra} encontrad{'o' if palabra == 'comprobante' else 'a'}")
         if len(encontradas) > maximo:
             sub += f" (se muestran las primeras {maximo}: escribí algo más preciso)"
         if not encontradas:
@@ -894,7 +927,8 @@ class App(*Base):
         clase = _clase(f)
         color, fondo, texto = {"Con problemas": (ROJO, ROJO_CLARO, "Revisar"),
                                "Sin documentos": (AMARILLO, AMARILLO_CLARO, "Sin documentos"),
-                               "Con documentos": (VERDE, VERDE_CLARO, "Completa")}[clase]
+                               "Con documentos": (VERDE, VERDE_CLARO, "Completa"),
+                               "Nota sola": (AZUL, AZUL_CLARO, "Nota (factura en otra tanda)")}[clase]
         borde = ctk.CTkFrame(self.resultados, fg_color="white", corner_radius=12, border_width=1,
                              border_color="#dfe3e1")
         borde.pack(fill="x", padx=6, pady=5)
@@ -902,11 +936,12 @@ class App(*Base):
         c.pack(fill="x", padx=3, pady=(2, 10))
         fila = ctk.CTkFrame(c, fg_color="transparent")
         fila.pack(fill="x", padx=14, pady=(10, 0))
-        ctk.CTkLabel(fila, text=f"🧾  Factura {f.get('numero', '')}", font=(FUENTE, 16, "bold")).pack(side="left")
+        ctk.CTkLabel(fila, text=f"🧾  {_titulo(f)}", font=(FUENTE, 16, "bold")).pack(side="left")
         ctk.CTkLabel(fila, text=f"  {texto}  ", text_color=color, fg_color=fondo, corner_radius=9,
                      font=(FUENTE, 11, "bold"), height=22).pack(side="left", padx=10)
         if como not in ("factura", "texto"):
-            ctk.CTkLabel(fila, text=f"encontrada por {como}", font=(FUENTE, 11), text_color=AZUL).pack(side="left")
+            aclaracion = "corrige esa factura" if como == "nota de la factura" else f"encontrada por {como}"
+            ctk.CTkLabel(fila, text=aclaracion, font=(FUENTE, 11), text_color=AZUL).pack(side="left")
         ruta = self.salida / tanda / f["ruta_salida"] if f.get("ruta_salida") else None
         ctk.CTkButton(fila, text="Ver en la tanda", width=120, height=30, fg_color="white", text_color="#333",
                       border_width=1, border_color="#cfd8dc", hover_color=GRIS_CLARO,
@@ -1122,7 +1157,7 @@ class App(*Base):
         v.after(150, lambda: (v.lift(), v.focus_force(), v.grab_set()))
         variables = {}
         for i, (clave, titulo, valor) in enumerate((
-                ("madre", "Carpeta de escaneos (cada subcarpeta es una tanda)", self.madre),
+                ("madre", "Carpeta de escaneos (donde guarda el escáner)", self.madre),
                 ("salida", "Carpeta de resultados", self.salida))):
             ctk.CTkLabel(v, text=titulo, font=(FUENTE, 13, "bold"), anchor="w").grid(
                 row=2 * i, column=0, columnspan=2, sticky="w", padx=18, pady=(16 if i == 0 else 10, 2))
