@@ -33,6 +33,8 @@ invalidar la caché.
 ## Decisiones tomadas
 
 - Formato de número: `0012-000NNNNN`.
+- Lotes: los PDF sueltos en la carpeta madre van en un lote por día de escaneo (`clasificador/lotes.py`);
+  cada subcarpeta es un lote aparte. Un candado en la salida impide dos corridas a la vez.
 - Las subcarpetas de entrada ("Con/Sin parte de recepcion") son solo pistas para avisos, nunca para clasificar.
 - Un número de factura anotado con un dígito de menos ("120004301" por 44301), en un documento escaneado
   justo después de esa factura, se asocia sin mandar a Otros, pero queda anotado

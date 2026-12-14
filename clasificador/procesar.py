@@ -11,7 +11,7 @@ from . import tango
 from .catalogo import cargar_catalogo
 from .clientes import Directorio, completar_clientes
 from .config import Config
-from .escaneo import Cache, analizar_entradas, listar
+from .escaneo import Cache, Entrada, analizar_entradas, listar
 from .exportar import exportar
 from .reportar import escribir_indice, escribir_leeme, escribir_log
 
@@ -48,15 +48,23 @@ def _limpiar_salida_anterior(destino: Path, manifiesto: dict) -> None:
 
 def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False,
                   aviso: Callable[[str], None] = print,
-                  progreso: Callable[[int, int], None] | None = None) -> tuple[Resultado | None, Path]:
+                  progreso: Callable[[int, int], None] | None = None,
+                  entradas: list[Entrada] | None = None, nombre: str | None = None,
+                  espera_min: float = 0, memo: dict | None = None) -> tuple[Resultado | None, Path]:
+    """Procesa un lote.
+
+    Normalmente el lote es la carpeta `entrada` entera. Para los lotes por día, `entradas` trae los
+    archivos de ese día (sueltos en `entrada`, la carpeta madre) y `nombre` el nombre del lote.
+    """
     entrada, salida = Path(entrada).resolve(), Path(salida).resolve()
     if salida == entrada or entrada in salida.parents:
         raise ValueError("La carpeta de salida no puede estar dentro de la de entrada.")
-    lote = entrada.name
+    lote = nombre or entrada.name
     destino = salida / lote
     t0 = time.time()
 
-    entradas = listar(entrada)
+    if entradas is None:
+        entradas = listar(entrada, espera_min=espera_min, memo=memo, aviso=aviso)
     if not entradas:
         aviso(f"No hay PDF en {entrada}")
         return None, destino
@@ -100,14 +108,14 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     if leeme:
         creados.append(leeme)
     resumen = resumir(res)
-    extra = [f"Entrada: {entrada}", f"Archivos: {len(entradas)} ({len(paginas)} páginas)",
+    extra = [f"Entrada: {entrada}" + ("" if lote == entrada.name else f" (archivos sueltos del lote {lote})"), f"Archivos: {len(entradas)} ({len(paginas)} páginas)",
              *(f"Omitido (ya procesado en otro lote): {e.rel}" for e in duplicados),
              *resumen, f"Tiempo: {time.time() - t0:.0f} s"]
     creados.append(escribir_log(paginas, res, rutas, destino, extra))
 
     _escribir_json(destino / MANIFIESTO, {
         "lote": lote, "entrada": str(entrada), "hashes": hashes, "version_salida": VERSION_SALIDA,
-        "tango": firma_tango,
+        "tango": firma_tango, "archivos_entrada": [e.rel for e in entradas],
         "archivos": sorted(str(p.relative_to(destino)) for p in creados),
     })
     for e in entradas:

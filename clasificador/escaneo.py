@@ -5,6 +5,7 @@ import hashlib
 import json
 import multiprocessing as mp
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,23 +38,51 @@ def sha256(ruta: Path) -> str:
     return h.hexdigest()
 
 
-def listar(carpeta: Path) -> list[Entrada]:
-    """PDF de la carpeta (y subcarpetas) en orden de escaneo.
+def listar(carpeta: Path, recursivo: bool = True, espera_min: float = 0,
+           memo: dict | None = None, aviso: Callable[[str], None] = print) -> list[Entrada]:
+    """PDF de la carpeta (y subcarpetas, si `recursivo`) en orden de escaneo.
 
     El escáner nombra los archivos con fecha, hora y secuencia
     (20261211163902806_0001.pdf), así que ordenar por nombre de archivo, sin
     importar la subcarpeta, reproduce el orden de escaneo.
+
+    - `espera_min`: los archivos guardados hace menos de esos minutos se dejan para la próxima
+      corrida (el escáner puede estar escribiéndolos).
+    - `memo`: hash y cantidad de páginas ya calculados, por ruta, tamaño y fecha de modificación,
+      para no releer cada noche todos los escaneos acumulados. Se actualiza en el lugar.
+    - Un PDF que no se puede abrir (dañado o a medio guardar) se avisa y se saltea.
     """
     carpeta = Path(carpeta)
-    archivos = [p for p in carpeta.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"]
+    candidatos = carpeta.rglob("*") if recursivo else carpeta.iterdir()
+    archivos = [p for p in candidatos if p.is_file() and p.suffix.lower() == ".pdf"]
     archivos.sort(key=lambda p: (p.name.lower(), str(p).lower()))
+    limite = time.time() - espera_min * 60
     out = []
     for p in archivos:
-        with pymupdf.open(p) as d:
-            n = d.page_count
+        st = p.stat()
         rel = p.relative_to(carpeta).as_posix()
+        if espera_min and st.st_mtime > limite:
+            aviso(f"  Queda para la próxima corrida: {rel} (se guardó hace menos de {espera_min:g} min).")
+            continue
+        clave, firma = str(p.resolve()), [st.st_size, st.st_mtime_ns]
+        previo = memo.get(clave) if memo is not None else None
+        if previo and previo[:2] == firma:
+            hash_, n = previo[2], previo[3]
+        else:
+            try:
+                with pymupdf.open(p) as d:
+                    n = d.page_count
+            except Exception:
+                aviso(f"  Se omite {rel}: no se puede abrir (archivo dañado o a medio guardar).")
+                continue
+            if n == 0:
+                aviso(f"  Se omite {rel}: el PDF no tiene páginas.")
+                continue
+            hash_ = sha256(p)
+            if memo is not None:
+                memo[clave] = firma + [hash_, n]
         sub = p.parent.relative_to(carpeta).as_posix()
-        out.append(Entrada(p, rel, "" if sub == "." else sub, sha256(p), n))
+        out.append(Entrada(p, rel, "" if sub == "." else sub, hash_, n))
     return out
 
 

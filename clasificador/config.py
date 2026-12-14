@@ -26,6 +26,7 @@ class Config:
     clientes: dict = field(default_factory=dict)
     carpeta_madre: Path | None = None
     carpeta_salida: Path | None = None
+    minutos_espera: float = 2
 
 
 def cargar_config(ruta: Path | None = None) -> Config:
@@ -51,5 +52,6 @@ def cargar_config(ruta: Path | None = None) -> Config:
         tolerar_digito_faltante=bool(datos.get("tolerar_digito_faltante", True)),
         carpeta_madre=Path(datos["carpeta_madre"]) if datos.get("carpeta_madre") else None,
         carpeta_salida=Path(datos["carpeta_salida"]) if datos.get("carpeta_salida") else None,
+        minutos_espera=float(datos.get("minutos_espera", 2)),
         clientes={str(k).replace("-", ""): v for k, v in (datos.get("clientes") or {}).items()},
     )

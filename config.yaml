@@ -12,9 +12,16 @@ clientes:
   "30590360763": CENCOSUD S.A.
 
 # Carpetas que usa "procesar.bat" (y el comando procesar cuando no se le indican).
-# Cada subcarpeta de la carpeta madre es un lote, p. ej. D:/Escaneos/Reclamo cencosud DIC 26
+# carpeta_madre: donde el escáner deja los PDF. Los PDF sueltos se procesan en un lote por día
+#   (salida en "Escaneo 2026-12-11"); cada subcarpeta, si la hay, es un lote armado a mano.
+# En el servidor, usar rutas locales (D:/Escaneos). Desde otra PC, la ruta de red
+#   (//SERVIDOR/Escaneos), nunca una letra de unidad mapeada: la tarea programada no la ve.
 carpeta_madre: C:/Escaneos
 carpeta_salida: C:/Escaneos_Salida
+
+# Los PDF guardados hace menos de estos minutos se dejan para la próxima corrida,
+# por si el escáner todavía los está escribiendo.
+minutos_espera: 2
 
 # Carpeta con los YAML del catálogo de documentos (uno por tipo).
 catalogo: catalogo

@@ -27,7 +27,15 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
   para poder buscarlos y para que MarkItDown/Claude lean texto en vez de imágenes.
 - Los escaneos, Excel y fotos reales nunca van al repositorio (`.gitignore`). Las muestras para las pruebas
   van en `tests/muestras/<lote>/` en la PC.
-- Formato de número `0012-000NNNNN`. Lote = una subcarpeta de la carpeta madre.
+- Formato de número `0012-000NNNNN`.
+- Lotes: el escáner manda todo suelto a la carpeta del servidor y se escanea una vez por día. Los PDF
+  sueltos de la carpeta madre forman un lote por día (`Escaneo AAAA-MM-DD`, fecha del nombre del archivo
+  o, si no la trae, la de guardado). Las subcarpetas siguen siendo lotes armados a mano.
+  Se saltean archivos con menos de `minutos_espera` (2) y PDF que no abren; un candado (`.en_proceso` en
+  la salida, vence a las 12 h) evita dos corridas a la vez; `.archivos.json` recuerda hash y páginas por
+  ruta+tamaño+fecha para no releer todo cada noche. Probado con las dos muestras sueltas: mismo resultado
+  que por separado, salvo la 36809, que solo iba a Otros por la pista de la subcarpeta "Con parte".
+- Rendimiento medido (Linux, 4 núcleos): ≈2,4 s por página, ≈300 MB de RAM por proceso.
 - Las subcarpetas "Con/Sin parte de recepcion" son solo pistas para avisos.
 - Número anotado por el cliente con un dígito de menos ("120004301" para la 44301), escaneado justo después
   de esa factura: se asocia sin mandar a Otros, pero queda anotado (`tolerar_digito_faltante`). Es un

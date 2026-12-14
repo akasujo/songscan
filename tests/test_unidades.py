@@ -186,3 +186,67 @@ def test_combinar_endereza_paginas(tmp_path):
     p = Pagina(archivo="a.pdf", pagina=0, hash="a", rotacion=90)
     combinar([p], tmp_path, tmp_path / "out.pdf")
     assert pymupdf.open(tmp_path / "out.pdf")[0].rotation == 90
+
+
+# ------------------------------------------------------------------ lotes por día y candado
+
+def _pdf(ruta, texto="x"):
+    d = pymupdf.open()
+    d.new_page().insert_text((72, 72), texto)
+    d.save(ruta)
+    d.close()
+    return ruta
+
+
+def _viejo(ruta, horas=1):
+    import os
+    import time
+    t = time.time() - horas * 3600
+    os.utime(ruta, (t, t))
+
+
+def test_lotes_por_dia_segun_nombre_del_escaner(tmp_path):
+    from clasificador.escaneo import listar
+    from clasificador.lotes import lotes_por_dia
+    for i, nombre in enumerate(["20261211144216167_0002.pdf", "20261211144216167_0001.pdf",
+                                "20261212090000000_0001.pdf", "escaneo raro.pdf"]):
+        _viejo(_pdf(tmp_path / nombre, str(i)))
+    (tmp_path / "Reclamo armado a mano").mkdir()
+    _viejo(_pdf(tmp_path / "Reclamo armado a mano" / "20261211150000000_0001.pdf", "sub"))
+    lotes = lotes_por_dia(listar(tmp_path, recursivo=False))
+    from datetime import datetime
+    guardado = datetime.fromtimestamp((tmp_path / "escaneo raro.pdf").stat().st_mtime).date()
+    raro = f"Escaneo {guardado.isoformat()}"  # sin fecha en el nombre: se usa la de guardado
+    assert set(lotes) == {"Escaneo 2026-12-11", "Escaneo 2026-12-12", raro}
+    assert [e.rel for e in lotes["Escaneo 2026-12-11"]] == ["20261211144216167_0001.pdf", "20261211144216167_0002.pdf"]
+
+
+def test_listar_saltea_recientes_y_danados_y_recuerda_hashes(tmp_path):
+    from clasificador.escaneo import listar
+    _viejo(_pdf(tmp_path / "20261211000000000_0001.pdf"))
+    _pdf(tmp_path / "20261211000000000_0002.pdf")          # recién guardado
+    roto = tmp_path / "20261211000000000_0003.pdf"
+    roto.write_bytes(b"%PDF-1.7 a medio")
+    _viejo(roto)
+    avisos, memo = [], {}
+    out = listar(tmp_path, espera_min=2, memo=memo, aviso=avisos.append)
+    assert [e.rel for e in out] == ["20261211000000000_0001.pdf"]
+    assert any("próxima corrida" in a for a in avisos) and any("no se puede abrir" in a for a in avisos)
+    assert len(memo) == 1
+    clave = next(iter(memo))
+    memo[clave][2] = "hash-recordado"
+    assert listar(tmp_path, espera_min=2, memo=memo, aviso=lambda _: None)[0].hash == "hash-recordado"
+
+
+def test_candado_impide_dos_corridas(tmp_path):
+    from clasificador.lotes import CANDADO, Candado, YaEnProceso
+    with Candado(tmp_path):
+        assert (tmp_path / CANDADO).exists()
+        with pytest.raises(YaEnProceso):
+            with Candado(tmp_path):
+                pass
+    assert not (tmp_path / CANDADO).exists()
+    (tmp_path / CANDADO).write_text("corrida cortada", encoding="utf-8")
+    _viejo(tmp_path / CANDADO, horas=13)
+    with Candado(tmp_path):  # vencido: se toma igual
+        pass

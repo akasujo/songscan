@@ -11,6 +11,11 @@ archivo de texto que explica cada caso.
 - **Todo corre local.** No manda nada a internet. La IA en la nube está desactivada y no está implementada.
 - **Se puede correr varias veces** sobre el mismo lote: si no cambió, no hace nada; si se agregaron
   escaneos, rehace el lote. Un archivo que ya se procesó en otro lote no se duplica.
+- **Lotes:** los PDF que el escáner deja sueltos en la carpeta madre forman **un lote por día de escaneo**
+  (`Escaneo 2026-12-11`, según la fecha del nombre del archivo). Cada subcarpeta de la carpeta madre es un
+  lote aparte, armado a mano.
+- **Pensado para una carpeta del servidor:** saltea los archivos que el escáner todavía está guardando
+  (`minutos_espera`) y los PDF dañados, y no deja que corran dos procesamientos a la vez.
 
 ## Cómo funciona
 
@@ -45,7 +50,7 @@ Desde una consola:
 python -m clasificador verificar                      controla Tesseract, idioma y lectores de QR
 python -m clasificador procesar                       usa carpeta_madre y carpeta_salida de config.yaml
 python -m clasificador procesar --entrada "D:/Escaneos/Reclamo cencosud DIC 26" --salida D:/Salida
-python -m clasificador procesar --madre D:/Escaneos --salida D:/Salida
+python -m clasificador procesar --madre D:/Escaneos --salida D:/Salida   un lote por día + uno por subcarpeta
 ```
 
 `--forzar` rehace un lote aunque no haya cambiado (por ejemplo, después de mejorar el catálogo).

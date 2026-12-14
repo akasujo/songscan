@@ -16,16 +16,24 @@
 3. Abrir **`config.yaml`** con el Bloc de notas y revisar las dos carpetas:
 
    ```yaml
-   carpeta_madre: C:/Escaneos          # donde se guardan los escaneos
-   carpeta_salida: C:/Escaneos_Salida  # donde el programa deja los resultados
+   carpeta_madre: D:/Escaneos          # donde el escáner guarda los PDF
+   carpeta_salida: D:/Escaneos_Salida  # donde el programa deja los resultados
    ```
 
-   Pueden ser carpetas de red, por ejemplo `//SERVIDOR/Escaneos`. Usar barras `/`.
+   Usar barras `/`. Si el programa corre en el servidor, poner las rutas locales del servidor. Si corre
+   en otra PC, la ruta de red (`//SERVIDOR/Escaneos`), **nunca una letra de unidad mapeada** (`Z:`):
+   la tarea programada no la ve.
+
+## Carpetas en el servidor
+
+- `Escaneos`: el escáner guarda ahí directamente, todo suelto. Compartida con permiso de escritura para
+  quienes escanean.
+- `Escaneos_Salida`: compartida **solo lectura** para todas las PCs. Solo el usuario que corre el
+  programa escribe en ella. Las demás PCs entran con un acceso directo a `\\SERVIDOR\Escaneos_Salida`.
 
 ## Uso diario
 
-1. Escanear cada tanda a **una subcarpeta dentro de la carpeta madre**, una por lote. Por ejemplo
-   `C:\Escaneos\Reclamo cencosud DIC 26` o `C:\Escaneos\2026-12-12`.
+1. Escanear una vez por día. El escáner deja los PDF sueltos en `Escaneos`; no hace falta moverlos.
    - Primero la factura (ORIGINAL y/o DUPLICADO) y después sus documentos: partes, RECADV, notas de crédito.
    - No hace falta separar en "con parte" y "sin parte": el programa clasifica por contenido.
 2. Abrir el acceso directo **"Clasificador de comprobantes"** del escritorio (lo crea `instalar.bat`;
@@ -35,6 +43,8 @@
      *Tanda* (por defecto, la fecha de hoy); una carpeta se convierte en una tanda con su nombre.
    - Con **Procesar automáticamente** prendido, lo nuevo se procesa solo. Eso incluye lo que el escáner
      guarde directo en la carpeta de escaneos: se espera a que los archivos dejen de cambiar unos segundos.
+   - Los PDF que el escáner deja **sueltos** forman **una tanda por día de escaneo**, según la fecha con
+     la que empieza el nombre del archivo: *Escaneo 2026-12-11*. No hace falta moverlos.
    - A la izquierda, cada tanda muestra su estado: *Procesando 40%*, *Lista*, *N para revisar*…
    - A la derecha, el resultado: los totales (tocando uno se filtra la lista) y las facturas.
      Rojo = con problemas, amarillo = sin documentos. Al elegir una factura se ve abajo el motivo;
@@ -42,7 +52,12 @@
    - En **⚙ Carpetas** se cambian las carpetas y se puede marcar que el programa se abra al iniciar
      Windows, para que procese solo todo el día.
 
-   Sin ventana: doble clic en **`procesar.bat`** procesa todas las subcarpetas nuevas o que cambiaron.
+   Sin ventana: doble clic en **`procesar.bat`** (o la tarea nocturna) procesa lo nuevo o lo que cambió:
+   un lote por día con los PDF sueltos y uno por cada subcarpeta.
+   - Lo guardado hace menos de 2 minutos queda para la próxima corrida (puede estar escaneándose).
+     Un PDF que no abre (dañado) se avisa y se saltea.
+   - Si ya hay un procesamiento en marcha (la ventana o la tarea nocturna), el otro espera o avisa
+     y no hace nada: nunca trabajan dos a la vez sobre la misma carpeta de salida.
 3. Revisar en la carpeta de salida, dentro de la carpeta del lote:
    - Una carpeta por **día** (fecha de la factura) y dentro una por **cliente**, con un PDF por
      factura que lleva el número como nombre. Si tiene documentos (parte, remito, RECADV, nota de
@@ -55,7 +70,8 @@
    - `indice.csv`: se abre con Excel. Tiene una fila por factura con fecha, importe, cliente, documentos y estado.
 
 Se puede correr las veces que haga falta: lo que ya se procesó no se repite. **Los escaneos originales
-nunca se tocan.** Si se agregan escaneos a un lote, el lote se rehace solo. Para rehacer uno que no
+nunca se tocan.** Si se agregan escaneos a un lote (o se escanea más tarde el mismo día), el lote se
+rehace solo, sin repetir el OCR de lo que ya estaba. Para rehacer uno que no
 cambió, en una consola escribir `procesar.bat --forzar`.
 
 ## Cambiar el ícono
@@ -89,8 +105,9 @@ corriente, también salen con el nombre del cliente.
 
 ## Que corra solo todas las noches (opcional)
 
-Programador de tareas de Windows → **Crear tarea básica** → nombre "Clasificador" → Diariamente, a la
-hora elegida → **Iniciar un programa** → elegir `C:\songscan\procesar_nocturno.bat`.
+En el servidor: Programador de tareas de Windows → **Crear tarea básica** → nombre "Clasificador" →
+Diariamente, a la hora elegida → **Iniciar un programa** → elegir `C:\songscan\procesar_nocturno.bat`.
+Después, en las propiedades de la tarea, marcar **"Ejecutar tanto si el usuario inició sesión como si no"**.
 Lo que pasó en cada corrida queda en `C:\songscan\historial.txt`.
 
 ## Actualizar el programa
@@ -106,3 +123,6 @@ reemplazar la carpeta del programa.
   `.venv\Scripts\python -m clasificador verificar`. Indica qué falta.
 - Si Tesseract está instalado en otra carpeta, poner la ruta en `config.yaml`, en `tesseract_cmd`.
 - Para cada lote, `log.txt` dice qué se decidió con cada página y por qué.
+- Si dice "Ya hay un procesamiento en marcha" y no hay ninguno, es que una corrida se cortó (por ejemplo,
+  un corte de luz). Se libera sola a las 12 horas, o se puede borrar el archivo `.en_proceso` de la
+  carpeta de salida.
