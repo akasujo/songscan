@@ -11,7 +11,7 @@ from .modelos import Documento, Grupo, Pagina
 COLUMNAS = [
     "numero", "tipo", "fecha", "importe", "cuit_receptor", "cliente", "sucursal", "orden_compra",
     "copias", "documentos_asociados", "numero_anotado_por_cliente", "estado", "motivo",
-    "metodo_lectura", "archivos_origen", "ruta_salida",
+    "metodo_lectura", "archivos_origen", "ruta_salida", "cod_cliente_tango", "tango",
 ]
 
 
@@ -71,6 +71,8 @@ def fila_grupo(g: Grupo, ruta: Path | None, salida: Path) -> dict:
         "metodo_lectura": f.metodo,
         "archivos_origen": " | ".join(archivos),
         "ruta_salida": str(ruta.relative_to(salida)) if ruta else "",
+        "cod_cliente_tango": g.tango.cod_cli if g.tango else "",
+        "tango": g.tango.resumen() if g.tango else "",
     }
 
 

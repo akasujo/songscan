@@ -6,8 +6,10 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .agrupar import Resultado, agrupar
+from .agrupar import Resultado, agrupar, ordenar_grupos
+from . import tango
 from .catalogo import cargar_catalogo
+from .clientes import Directorio, completar_clientes
 from .config import Config
 from .escaneo import Cache, analizar_entradas, listar
 from .exportar import exportar
@@ -72,7 +74,9 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
 
     hashes = sorted(e.hash for e in entradas)
     manifiesto = _leer_json(destino / MANIFIESTO)
-    if not forzar and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA:
+    facturas_tango, firma_tango = tango.cargar(salida)  # solo lectura del Excel exportado de Tango
+    if (not forzar and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA
+            and manifiesto.get("tango", "") == firma_tango):
         aviso(f"El lote \"{lote}\" ya está procesado y no cambió: no se hace nada (usar --forzar para rehacerlo).")
         return None, destino
 
@@ -80,6 +84,11 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso)
     tipos = cargar_catalogo(cfg.catalogo)
     res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
+    if firma_tango:
+        aviso(f"Cuenta corriente de Tango: {firma_tango.split('|')[0]} ({len(facturas_tango)} facturas)")
+    completar_clientes(res, cfg, Directorio(salida), facturas_tango)
+    _cruzar_con_tango(res)
+    ordenar_grupos(res)  # el nombre del cliente o la fecha pudieron completarse recién
 
     if manifiesto:
         _limpiar_salida_anterior(destino, manifiesto)
@@ -98,6 +107,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
 
     _escribir_json(destino / MANIFIESTO, {
         "lote": lote, "entrada": str(entrada), "hashes": hashes, "version_salida": VERSION_SALIDA,
+        "tango": firma_tango,
         "archivos": sorted(str(p.relative_to(destino)) for p in creados),
     })
     for e in entradas:
@@ -107,6 +117,24 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         aviso(linea)
     aviso(f"Listo en {time.time() - t0:.0f} s. Resultado en: {destino}")
     return res, destino
+
+
+def _cruzar_con_tango(res: Resultado) -> None:
+    """Completa lo que no se pudo leer (fecha, importe) y avisa si el importe no coincide.
+    Nunca manda a Otros por esto: es una observación."""
+    for g in res.grupos:
+        t = g.tango
+        if t is None:
+            continue
+        f = g.factura
+        for p in g.copias:
+            if not p.fecha and t.fecha:
+                p.fecha = t.fecha
+            if p.importe is None and t.importe is not None:
+                p.importe = abs(t.importe)
+        if t.importe is not None and f.importe is not None and abs(abs(t.importe) - f.importe) > 0.5:
+            g.observaciones.append(f"En Tango figura con un importe de {tango.importe_texto(abs(t.importe))}, "
+                                   f"distinto del de la factura ({tango.importe_texto(f.importe)}).")
 
 
 def resumir(res: Resultado) -> list[str]:

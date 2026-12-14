@@ -55,6 +55,28 @@ Se puede correr las veces que haga falta: lo que ya se procesó no se repite. **
 nunca se tocan.** Si se agregan escaneos a un lote, el lote se rehace solo. Para rehacer uno que no
 cambió, en una consola escribir `procesar.bat --forzar`.
 
+## Cuenta corriente de Tango (opcional, solo lectura)
+
+El programa **nunca escribe en Tango**: solo lee el Excel que exporta Tango.
+
+1. En Tango Gestión, exportar la cuenta corriente de clientes a Excel (**.xlsx**). Tiene que tener
+   las columnas `COD_CLI`, `RAZON_SOC`, `FECHA`, `T_COMP`, `N_COMP`, `FECHA_VTO`, `TCOMP_APL`,
+   `NCOMP_APL`, `IMPORTE` e `IMP_CTA`. Si Tango lo guarda como `.xls`, abrirlo con Excel y
+   guardarlo como *Libro de Excel (.xlsx)*.
+2. **Arrastrar el Excel a la ventana** (o *Cargar Excel…*, abajo a la izquierda). Se guarda una copia
+   en `C:\Escaneos_Salida\Tango`. También se puede guardar directamente en esa carpeta: se usa siempre
+   el más nuevo.
+3. Las tandas se actualizan solas. Con el Excel, para cada factura:
+   - se completa el **nombre del cliente** y su código de Tango (el QR solo trae el CUIT);
+   - si no se pudo leer la fecha o el importe, se toman de Tango;
+   - se muestra si está **pendiente de cobro** y su vencimiento, y las **notas de crédito o recibos**
+     aplicados;
+   - si el importe de Tango no coincide con el de la factura, queda anotado como observación.
+
+El programa aprende qué nombre corresponde a cada CUIT y lo recuerda (en
+`C:\Escaneos_Salida\.clientes.json`), así que las facturas ya cobradas, que no figuran en la cuenta
+corriente, también salen con el nombre del cliente.
+
 ## Que corra solo todas las noches (opcional)
 
 Programador de tareas de Windows → **Crear tarea básica** → nombre "Clasificador" → Diariamente, a la

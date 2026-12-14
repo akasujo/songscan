@@ -178,6 +178,10 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
                     res.observaciones.append(
                         f"El documento {PurePosixPath(q.archivo).name} estaba en la carpeta \"{q.carpeta}\" "
                         f"y su factura {g.numero} en \"{carpetas[0]}\".")
-    # 4. Facturas ordenadas por día y después por cliente (así salen el índice, el LEEME y las carpetas).
-    res.grupos.sort(key=lambda g: (g.factura.fecha or "9999", (g.factura.cliente or "").lower(), g.numero))
+    ordenar_grupos(res)
     return res
+
+
+def ordenar_grupos(res: Resultado) -> None:
+    """Facturas ordenadas por día y después por cliente (así salen el índice, el LEEME y las carpetas)."""
+    res.grupos.sort(key=lambda g: (g.factura.fecha or "9999", (g.factura.cliente or "").lower(), g.numero))

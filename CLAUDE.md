@@ -43,3 +43,8 @@ invalidar la caché.
   Índice y app ordenados por día y luego cliente. Si se cambia la forma de las carpetas, subir
   `VERSION_SALIDA` en `clasificador/procesar.py` (las tandas ya procesadas se rehacen solas).
 - App de escritorio: `clasificador/app.py` (customtkinter + tkinterdnd2), `abrir_clasificador.bat`.
+- Nombre del cliente (`clasificador/clientes.py`): config.yaml > Tango (por número de factura) >
+  CUIT aprendido (`<salida>/.clientes.json`) > razón social por OCR si es plausible > "CUIT xx-…".
+  Sin QR, el CUIT del cliente se lee del texto y solo se acepta si cumple el dígito verificador.
+- Tango (`clasificador/tango.py`): solo lectura del último `.xlsx` en `<salida>/Tango/`. Si cambia
+  el Excel, las tandas se rehacen (firma en el manifiesto). Un importe distinto es observación, no Otros.

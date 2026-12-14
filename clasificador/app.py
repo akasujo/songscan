@@ -30,6 +30,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import customtkinter as ctk
 
+from . import tango
 from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
 from .procesar import MANIFIESTO, VERSION_SALIDA, procesar_lote
@@ -68,7 +69,7 @@ ESTADOS = {
 COLUMNAS = (  # (columna de indice.csv, título, ancho)
     ("numero", "Factura", 125), ("cliente", "Cliente", 140), ("sucursal", "Sucursal", 160),
     ("fecha", "Fecha", 90), ("importe", "Importe", 110), ("documentos_asociados", "Documentos", 300),
-    ("motivo", "Problema / observación", 380),
+    ("tango", "Tango", 200), ("motivo", "Problema / observación", 380),
 )
 FILTROS = ("Todas", "Con documentos", "Sin documentos", "Con problemas")
 
@@ -269,6 +270,18 @@ class App(*Base):
                       border_color=VERDE, hover_color=VERDE_CLARO, font=(FUENTE, 12), height=34,
                       command=self._elegir_carpeta_tanda).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
+        # Cuenta corriente de Tango (Excel exportado, solo lectura)
+        self.caja_tango = ctk.CTkFrame(izq, fg_color="white", corner_radius=10)
+        self.caja_tango.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        self.lbl_tango = ctk.CTkLabel(self.caja_tango, text="", font=(FUENTE, 11), justify="left", anchor="w",
+                                      wraplength=200)
+        self.lbl_tango.pack(side="left", fill="x", expand=True, padx=(12, 4), pady=8)
+        ctk.CTkButton(self.caja_tango, text="Cargar Excel…", width=96, height=28, fg_color="white",
+                      text_color=VERDE, border_width=1, border_color=VERDE, hover_color=VERDE_CLARO,
+                      command=self._elegir_tango).pack(side="right", padx=8)
+        self._firma_tango = "sin revisar"
+        self._mostrar_tango()
+
         cab_t = ctk.CTkFrame(izq, fg_color="transparent")
         cab_t.grid(row=1, column=0, sticky="ew", pady=(14, 4))
         ctk.CTkLabel(cab_t, text="Tandas", font=(FUENTE, 15, "bold")).pack(side="left")
@@ -393,6 +406,7 @@ class App(*Base):
     # ================= tandas: vigilancia y estado =================
     def _vigilar(self) -> None:
         try:
+            self._revisar_tango()
             self._revisar_tandas()
         except Exception as e:  # la vigilancia no debe cortarse nunca
             self._registro(f"Error al revisar la carpeta de escaneos: {e}")
@@ -710,6 +724,8 @@ class App(*Base):
                   f"$ {f['importe']}" if f.get("importe") else ""]
         texto = "  ·  ".join(p for p in partes if p)
         texto += f"\nDocumentos: {f.get('documentos_asociados') or 'ninguno'}"
+        if f.get("tango"):
+            texto += f"\nTango: {f['tango']}"
         if f.get("motivo"):
             texto += f"\n{'⚠ Problema' if _clase(f) == 'Con problemas' else 'Observación'}: {f['motivo']}"
         self.lbl_detalle.configure(text=texto, text_color=ROJO if _clase(f) == "Con problemas" else "#333")
@@ -883,6 +899,10 @@ class App(*Base):
             resaltar = bool(q) and len(q) >= 3 and q in re.sub(r"\D", "", d)
             ctk.CTkLabel(caja, text=f"{icono}  {d}", anchor="w", font=(FUENTE, 12, "bold" if resaltar else "normal"),
                          text_color=AZUL if resaltar else "#333").pack(fill="x", padx=10, pady=1)
+        if f.get("tango"):
+            cod = f" (cliente {f['cod_cliente_tango']})" if f.get("cod_cliente_tango") else ""
+            ctk.CTkLabel(c, text=f"📊  Tango{cod}: {f['tango']}", font=(FUENTE, 12), text_color=AZUL,
+                         anchor="w", justify="left", wraplength=850).pack(fill="x", padx=16, pady=(2, 0))
         if f.get("numero_anotado_por_cliente"):
             ctk.CTkLabel(c, text=f"El cliente anotó: {f['numero_anotado_por_cliente']}", font=(FUENTE, 11),
                          text_color=GRIS, anchor="w").pack(fill="x", padx=16)
@@ -909,6 +929,42 @@ class App(*Base):
             self.caja_global.delete(0, "end")
         self.focus_set()
         self._mostrar_tanda(self.seleccion)
+
+    # ================= cuenta corriente de Tango =================
+    def _mostrar_tango(self) -> None:
+        ruta = tango.archivo_actual(self.salida)
+        if ruta is None:
+            self.lbl_tango.configure(text="📊 Tango: sin cuenta corriente.\nArrastrá acá el Excel exportado.",
+                                     text_color=GRIS)
+        else:
+            cuando = datetime.fromtimestamp(ruta.stat().st_mtime).strftime("%d/%m %H:%M")
+            self.lbl_tango.configure(text=f"📊 Tango: {ruta.name}\nactualizado {cuando}", text_color="#333")
+
+    def _revisar_tango(self) -> None:
+        """Si hay un Excel de Tango nuevo, las tandas se rehacen para tomar los datos actualizados."""
+        ruta = tango.archivo_actual(self.salida)
+        firma = (str(ruta), ruta.stat().st_mtime) if ruta else None
+        if firma == self._firma_tango:
+            return
+        primera_vez, self._firma_tango = self._firma_tango == "sin revisar", firma
+        self._mostrar_tango()
+        if primera_vez:
+            return  # al abrir el programa: cada tanda ya sabe con qué Excel se armó (se revisa sola)
+        self._estado("📊  Cuenta corriente de Tango actualizada."
+                     + (" Se actualizan las tandas…" if self.auto.get() else " Tocá «Procesar ahora» en cada tanda."))
+        if self.auto.get():
+            for t in self.tandas.values():
+                if t.estado in ("lista", "problemas", "sin_nuevos"):
+                    t.intentada, t.estado = None, "pendiente"
+                    self._encolar(t.nombre)
+            self._dibujar_tandas()
+            self._arrancar()
+
+    def _elegir_tango(self) -> None:
+        archivo = filedialog.askopenfilename(title="Elegir el Excel de cuenta corriente exportado de Tango",
+                                             filetypes=[("Excel", "*.xlsx")])
+        if archivo:
+            self._importar([Path(archivo)])
 
     # ================= agregar archivos =================
     def _resaltar_zona(self, si: bool) -> None:
@@ -937,9 +993,22 @@ class App(*Base):
     def _copiar(self, rutas: list[Path], nombre: str) -> None:
         """Copia (nunca mueve) los PDF a la carpeta de escaneos. Una carpeta soltada pasa a
         ser una tanda con su mismo nombre; los PDF sueltos van a la tanda del cuadro «Tanda»."""
-        destinos, copiados, ignorados = [], 0, 0
+        destinos, copiados, ignorados, excel = [], 0, 0, ""
         try:
             for r in rutas:
+                if r.is_file() and r.suffix.lower() == ".xlsx":
+                    # Cuenta corriente de Tango: se guarda una copia en la carpeta Tango de los resultados.
+                    if not tango.leer(r):
+                        raise ValueError(f"«{r.name}» no parece la cuenta corriente de Tango: no se encontró la "
+                                         "columna N_COMP con números de factura.")
+                    dst = self.salida / tango.CARPETA / r.name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(r, dst)  # copia con fecha nueva: pasa a ser la más reciente
+                    excel = r.name
+                    continue
+                if r.is_file() and r.suffix.lower() == ".xls":
+                    raise ValueError(f"«{r.name}» está en formato Excel viejo (.xls). Abrilo con Excel y "
+                                     "guardalo como .xlsx (Libro de Excel).")
                 if _dentro(r, self.madre):  # ya está en la carpeta de escaneos: no hace falta copiar
                     rel = r.resolve().relative_to(self.madre.resolve()).parts
                     if rel:
@@ -956,14 +1025,21 @@ class App(*Base):
                     destinos.append(nombre)
                 else:
                     ignorados += 1
-            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, "")))
+            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, "", excel)))
         except Exception as e:
-            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, str(e))))
+            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, str(e), excel)))
 
-    def _copiado(self, destinos: list[str], copiados: int, ignorados: int, error: str) -> None:
+    def _copiado(self, destinos: list[str], copiados: int, ignorados: int, error: str, excel: str = "") -> None:
         self._revisar_tandas()
+        if excel:
+            self._revisar_tango()
         if error:
-            self._estado(f"❌  No se pudieron copiar todos los archivos: {error}")
+            self._estado(f"❌  {error}" if "xls" in error else f"❌  No se pudieron copiar todos los archivos: {error}")
+            if "xls" in error or "N_COMP" in error:
+                messagebox.showwarning(TITULO, error)
+        elif excel and not destinos:
+            self._estado(f"📊  Se cargó la cuenta corriente de Tango «{excel}»."
+                         + (" Se actualizan las tandas…" if self.auto.get() else ""))
         else:
             extra = f" ({ignorados} archivos no eran PDF y se ignoraron)" if ignorados else ""
             self._estado(f"📥  Se copiaron {copiados} PDF{extra}."

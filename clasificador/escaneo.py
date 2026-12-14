@@ -16,7 +16,8 @@ from .analizar import analizar_pagina
 from .config import Config
 from .modelos import Pagina
 
-VERSION_ANALISIS = 3  # subir cuando cambie el análisis, para invalidar la caché
+VERSION_ANALISIS = 4  # subir cuando cambie el análisis, para invalidar la caché
+# 4: CUIT del cliente leído del texto cuando el QR no se puede leer.
 
 
 @dataclass

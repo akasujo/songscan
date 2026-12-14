@@ -9,6 +9,7 @@ from . import ocr as ocr_mod
 from .catalogo import (TipoDocumento, cargar_catalogo, clasificar, digitos_ok, extraer,
                        normalizar_comprobante, palabras_clave)
 from .config import Config
+from .cuit import buscar_cuits, cuit_valido
 from .imagen import rasterizar, rotar
 from .modelos import TIPOS_ARCA, Pagina, formatear_numero
 from .qr import buscar_qr_arca, leer_codigos_barras, leer_qr_arca
@@ -67,6 +68,11 @@ def _aplicar_extra(p: Pagina, texto: str, tipo: TipoDocumento | None, cfg: Confi
         p.ref_crudo = datos.get("factura_ref_crudo")
 
 
+def _cuit_cliente(texto: str, cfg: Config) -> str | None:
+    """El primer CUIT válido del texto que no sea el de la empresa."""
+    return next((c for c in buscar_cuits(texto) if c != cfg.cuit_emisor), None)
+
+
 def _releer_campo(pdf: Path, pagina: int, rot: int, campo, cfg: Config) -> list[str]:
     """OCR del campo con otras versiones de la imagen; devuelve las lecturas con los dígitos esperados."""
     import cv2
@@ -111,8 +117,8 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
         p.numero = formatear_numero(qr.pto_vta, qr.nro_cmp)
         p.fecha = qr.fecha
         p.importe = qr.importe
-        p.cuit_receptor = qr.nro_doc_rec
-        p.cliente = cfg.clientes.get(qr.nro_doc_rec or "")
+        p.cuit_receptor = qr.nro_doc_rec if cuit_valido(qr.nro_doc_rec) else _cuit_cliente(texto, cfg)
+        p.cliente = cfg.clientes.get(p.cuit_receptor or "")
         p.metodo = metodo_qr
         p.confianza = 1.0 if metodo_qr == "QR" else 0.95
         p.copia = _detectar_copia(texto, rotar(img, rot), cfg.idioma_ocr)
@@ -146,6 +152,9 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
         p.confianza = 0.7 if p.numero else 0.0
         if not p.numero:
             p.avisos.append("No se pudo leer el número del comprobante (ni QR ni OCR)")
+        # Sin QR no hay CUIT del cliente: se busca en el texto (solo si cumple el dígito verificador).
+        p.cuit_receptor = _cuit_cliente(texto, cfg)
+        p.cliente = cfg.clientes.get(p.cuit_receptor or "")
         _aplicar_extra(p, texto, tipo, cfg)
         return p
 
