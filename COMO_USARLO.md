@@ -94,6 +94,9 @@
      vieja dice qué se le agregó. Rehacer cualquiera de las dos da lo mismo.
    - **Buscar:** en la barra de arriba de la ventana se escribe el número de factura (sin ceros
      adelante, por ejemplo `45570`), el de un parte, RECADV o remito, la orden de compra o la sucursal.
+     Los remitos propios se encuentran por su número aunque no se hayan escaneado: alcanza con que
+     figuren en la factura (columna `remitos` del índice). La orden de compra está en la columna
+     `orden_compra` y en la hoja Detalle del resumen mensual.
      Busca en todas las tandas y muestra cada factura con sus documentos y el botón para abrir el PDF.
    - **`Otros`**: lo que hay que mirar a mano, con el archivo **"LEEME - Problemas de cada factura.txt"**
      que explica cada caso.

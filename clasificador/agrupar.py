@@ -81,6 +81,26 @@ def _falta_un_digito(crudo: str | None, numero: str) -> bool:
 
 
 
+def _grupo_por_remito(doc: Documento, tipo: TipoDocumento | None, ref: str | None,
+                      por_remito: dict[str, Grupo]) -> tuple[Grupo, str, bool] | None:
+    """La factura que lista este remito (o el remito que nombra el documento). Devuelve el grupo y una
+    observación, si hace falta, y si es dudoso (el remito indica otra factura: va a revisar)."""
+    p = doc.principal
+    nombre = p.tipo_nombre
+    if tipo is not None and tipo.regla_vinculo("remitos_de_la_factura"):
+        g = next((por_remito[q.numero_propio] for q in doc.paginas if q.numero_propio in por_remito), None)
+        if g is not None:
+            if ref and ref != g.numero:
+                return g, (f"{nombre} {p.numero_propio}: figura en la factura {g.numero}, pero indica la "
+                           f"factura {ref}."), True
+            return g, ("" if ref else f"{nombre} {p.numero_propio}: no se leyó su factura; se asoció porque "
+                       "la factura lo nombra."), False
+    if ref and ref in por_remito:  # p. ej. un RECADV que anota el remito en vez de la factura
+        g = por_remito[ref]
+        return g, f"{nombre}: indica el remito {ref}, que figura en la factura {g.numero}.", False
+    return None
+
+
 def _nota_sola(doc: Documento, ref: str | None, notas: dict[str, Grupo], res: Resultado) -> None:
     """Una nota de crédito o débito propia sin su factura en el lote es una operación aparte.
     Sus copias (ORIGINAL y DUPLICADO) van juntas en un mismo PDF, "NC 0012-000NNNNN"."""
@@ -135,6 +155,13 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
         else:
             pendientes.append((p, actual))
 
+    # Remitos que lista cada factura: un remito (o un documento que nombra un remito) se asocia por ahí.
+    por_remito: dict[str, Grupo] = {}
+    for g in res.grupos:
+        for q in g.copias:
+            for r in q.remitos:
+                por_remito.setdefault(r, g)
+
     # 2. Documentos (incluidas notas de crédito y débito propias), con sus hojas unidas.
     for doc, ctx in _unir_hojas(pendientes):
         p = doc.principal
@@ -162,6 +189,15 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
             doc.metodo_vinculo = "a_mano"
             doc.problema = f"{nombre}: se indicó a mano que va con la factura {ref}, que no está en este lote."
             res.sin_asignar.append(doc)
+        elif not p.es_nota and (g_rem := _grupo_por_remito(doc, tipo, ref, por_remito)) is not None:
+            g_rem, como, dudoso = g_rem
+            doc.metodo_vinculo = "remito"
+            g_rem.documentos.append(doc)
+            if dudoso:  # ante la duda, no adivinar: queda para revisar
+                doc.problema = doc.problema or como
+                g_rem.problemas.append(como)
+            elif como:
+                g_rem.observaciones.append(como)
         elif p.es_nota:
             # NC o ND propia cuya factura no está en el lote (lo normal: se hacen días después).
             # Nunca se pega a la factura escaneada antes: va sola, con el número de la factura que corrige.

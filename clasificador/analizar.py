@@ -61,6 +61,7 @@ def _aplicar_extra(p: Pagina, texto: str, tipo: TipoDocumento | None, cfg: Confi
         return
     datos = extraer(texto, tipo.campos_extra, cfg.puntos_de_venta)
     p.orden_compra = datos.get("orden_compra")
+    p.remitos = datos.get("remitos") or []
     p.entregar_en = (datos.get("entregar_en") or "").strip() or None
     p.cantidad = datos.get("cantidad")
     if not p.cliente and datos.get("razon_social"):
@@ -183,6 +184,9 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
     p.fecha_doc = datos.get("fecha_doc")
     p.cantidad = datos.get("cantidad")
     p.cifras_total = datos.get("cifras_total") or []
+    p.orden_compra = datos.get("orden_compra")
+    if p.factura_ref and p.factura_ref == p.numero_propio:
+        p.factura_ref = p.ref_crudo = None  # se leyó el número del propio documento, no el de su factura
     if datos.get("hoja"):
         p.hoja = datos["hoja"].replace(" - ", "/")
     if tipo.codigo_barras:

@@ -1,0 +1,38 @@
+# Remito propio (lo emite la empresa con Tango; sobre todo para Corporación Afiliada del Sur).
+# Dice a qué factura pertenece; la factura, a su vez, lista sus remitos (campo "remitos" de
+# comprobante_propio.yaml). Se busca por su número en la ventana.
+# PROVISORIO: las frases y expresiones se ajustan con los remitos de ejemplo.
+id: remito_propio
+nombre: Remito
+cliente: ""
+rotaciones_esperadas: [0]
+hojas_max: 3
+
+identificar:
+  # Mismo encabezado que la factura ("Comp Nro.") más algo que solo tiene el remito.
+  # No usar "remito r": la factura también puede nombrar sus remitos.
+  requiere: ["remito", "comp nro"]
+  alguna: ["valido como factura", "valida como factura", "cod. 91", "cod 91", "cod.91", "codigo 91"]
+  minimo: 1
+
+campos:
+  numero_propio:
+    regex: 'Comp\.?\s*Nro\.?\s*:?\s*([0-9OoSIl]{4,5}\s*[-–]\s*[0-9OoSIl]{8})'
+    formato: comprobante
+  # "Factura: FAC A0001200046153", "Factura N° 0012-00046153" (no "válido como factura")
+  factura_ref:
+    regex: '(?<!como )(?<!COMO )FACTURA(?![^\n]{0,15}Comp)[^\n\d]{0,25}((?:[0-9OoSIl]{4,5}\s*[-–]\s*[0-9OoSIl]{8})|\d{12,14})'
+    formato: comprobante
+  fecha_doc:
+    regex: '(\d{2}/\d{2}/\d{4})'
+    formato: fecha
+  orden_compra:
+    regex: 'ORDEN\s*DE\s*COMPRA\s*:?((?:[^\n]*\n?){0,3})'
+    formato: orden_compra
+
+vincular:
+  - por: factura_ref
+  - por: remitos_de_la_factura
+  - por: orden_escaneo
+    motivo_ilegible: "No se pudo leer a qué factura corresponde el remito {numero_propio}: se asoció por orden de escaneo, hay que confirmarlo."
+    motivo_distinto: "El remito {numero_propio} indica la factura {ref}, que no es esta."

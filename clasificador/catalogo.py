@@ -230,6 +230,17 @@ def cifras(txt: str) -> list[float]:
     return [normalizar_cantidad_coma(t) for t in tokens]
 
 
+def orden_de_compra(bloque: str) -> Optional[str]:
+    """Número de la orden de compra en las líneas que siguen al rótulo "ORDEN DE COMPRA" de la factura.
+    El número va a la derecha y el OCR lo pone en una de las 2 o 3 líneas siguientes, junto al CUIT del
+    cliente: se sacan CUIT y fechas y se toma el número de 8 a 12 cifras que más se repite."""
+    t = re.sub(r"\b\d{2}-\d{8}-\d\b|\d{1,2}/\d{1,2}/\d{2,4}", " ", bloque)
+    nums = re.findall(r"(?<![\d\-/.,])(\d{8,12})(?![\d\-/.,])", t)
+    if not nums:
+        return None
+    return max(dict.fromkeys(nums), key=nums.count)
+
+
 def digitos_ok(campo: Campo, crudo: Optional[str]) -> bool:
     if not crudo:
         return False
@@ -257,6 +268,17 @@ def extraer(texto: str, campos: list[Campo], puntos_de_venta: list[int]) -> dict
             out[c.nombre] = normalizar_cantidad_coma(crudo)
         elif c.formato == "cifras":
             out[c.nombre] = cifras(crudo)
+        elif c.formato == "orden_compra":
+            out[c.nombre] = orden_de_compra(crudo)
+        elif c.formato == "comprobantes":
+            # Todas las coincidencias (p. ej. los remitos que lista una factura), sin repetir.
+            vistos = []
+            for mm in c.regex.finditer(texto):
+                for pedazo in re.findall(r"[0-9OoSIl]{4,5}\s*[-–]\s*[0-9OoSIl]{8}|\d{12,13}", mm.group(1)):
+                    n = normalizar_comprobante(pedazo, puntos_de_venta)
+                    if n and n not in vistos:
+                        vistos.append(n)
+            out[c.nombre] = vistos
         elif m.lastindex and m.lastindex > 1:
             out[c.nombre] = " - ".join(g.strip() for g in m.groups() if g)
         else:

@@ -583,3 +583,60 @@ def test_correcciones_a_mano(tipos, tmp_path):
     # Borrar una corrección cambia la huella (la tanda se rehace sola).
     correcciones.guardar(tmp_path, {correcciones.clave(recadv): {}})
     assert correcciones.firma(correcciones.leer(tmp_path), ["1_0002.pdf", "1_0003.pdf", "1_0004.pdf"]) != f1
+
+
+# ------------------------------------------------------------------ remitos y orden de compra
+
+def test_orden_de_compra_en_las_lineas_siguientes(tipos):
+    from clasificador.catalogo import extraer
+    propio = next(t for t in tipos if t.id == "comprobante_propio")
+    texto = ("| DOMICILIO: HIPOLITO YRIGOYEN 1816\nCIUDADELA ORDEN DE COMPRA\n| Buenos Aires\n"
+             "| Responsable inscripto 33-70844441-9 4400417534 :\n| CONDICION DE VENTA: 90 DIAS Vencimiento: 05/02/2027\n")
+    assert extraer(texto, propio.campos_extra, [12])["orden_compra"] == "4400417534"
+
+
+def test_remitos_que_lista_la_factura(tipos):
+    from clasificador.catalogo import extraer
+    propio = next(t for t in tipos if t.id == "comprobante_propio")
+    datos = extraer("CONDICION DE VENTA: 30 DIAS\nREMITOS: R 0012-00020790 / R 0012-00020791\n", propio.campos_extra, [12])
+    assert datos["remitos"] == ["0012-00020790", "0012-00020791"]
+    assert extraer("Remito N° 001200020795\n", propio.campos_extra, [12])["remitos"] == ["0012-00020795"]
+
+
+def test_remito_se_clasifica_y_no_es_factura(tipos):
+    from clasificador.catalogo import extraer
+    texto = ("Industrias Alimenticias Song S.A.  REMITO  COD. 91\nComp Nro.: 0012-00020790\n"
+             "DOCUMENTO NO VALIDO COMO FACTURA\nFactura: 0012-00046153\n")
+    t = clasificar(texto, tipos)
+    assert t.id == "remito_propio"
+    datos = extraer(texto, t.campos, [12])
+    assert datos["numero_propio"] == "0012-00020790" and datos["factura_ref"] == "0012-00046153"
+    # Una factura que nombra su remito sigue siendo factura.
+    fac = "Song S.A. FACTURA COD. 01\nComp Nro.: 0012-00046153\nREMITO: 0012-00020790\n30-65558762-0"
+    assert clasificar(fac, tipos).id == "comprobante_propio"
+
+
+def _remito(archivo, n_propio, ref=None):
+    return Pagina(archivo=archivo, pagina=0, hash=archivo, tipo="remito_propio", tipo_nombre="Remito",
+                  numero_propio=n_propio, factura_ref=ref, ref_crudo=ref)
+
+
+def test_remito_se_asocia_por_la_lista_de_la_factura(tipos):
+    from clasificador.reportar import fila_grupo
+    f1 = _fac("1_0001.pdf", "0012-00046153", carpeta="")
+    f1.remitos = ["0012-00020790", "0012-00020791"]
+    f2 = _fac("1_0003.pdf", "0012-00046154", carpeta="")
+    # Remito con la factura ilegible, escaneado después de otra factura: va con la que lo nombra.
+    res = agrupar([f1, f2, _remito("1_0004.pdf", "0012-00020790")], tipos)
+    g1 = next(g for g in res.grupos if g.numero == "0012-00046153")
+    assert len(g1.documentos) == 1 and not g1.problemas
+    assert "0012-00020790" in fila_grupo(g1, None, RAIZ)["remitos"]
+    assert fila_grupo(g1, None, RAIZ)["remitos"] == "0012-00020790 | 0012-00020791"
+    # Remito que indica otra factura (que no está) pero figura en esta: queda para revisar.
+    res = agrupar([f1, f2, _remito("1_0004.pdf", "0012-00020791", ref="0012-00049999")], tipos)
+    g1 = next(g for g in res.grupos if g.numero == "0012-00046153")
+    assert g1.problemas and "0012-00049999" in g1.problemas[0]
+    # Remito con su factura legible: por número, como cualquier documento.
+    res = agrupar([f1, f2, _remito("1_0004.pdf", "0012-00030000", ref="0012-00046154")], tipos)
+    g2 = next(g for g in res.grupos if g.numero == "0012-00046154")
+    assert len(g2.documentos) == 1 and fila_grupo(g2, None, RAIZ)["remitos"] == "0012-00030000"

@@ -13,7 +13,7 @@ COLUMNAS = [
     "numero", "tipo", "fecha", "importe", "cuit_receptor", "cliente", "sucursal", "orden_compra",
     "copias", "documentos_asociados", "numero_anotado_por_cliente", "estado", "motivo",
     "metodo_lectura", "archivos_origen", "ruta_salida", "cod_cliente_tango", "tango", "diferencias",
-    "notas_en_el_pdf",
+    "notas_en_el_pdf", "remitos",
 ]
 
 
@@ -62,6 +62,25 @@ def _notas_dentro(g: Grupo) -> str:
     return " | ".join(vistas.values())
 
 
+def remitos(g: Grupo) -> list[str]:
+    """Remitos de la operación: los que lista la factura y los escaneados con ella, sin repetir."""
+    out: list[str] = []
+    for p in g.copias:
+        out += [r for r in p.remitos if r not in out]
+    for d in g.documentos:
+        p = d.principal
+        if p.tipo.startswith("remito") and p.numero_propio and p.numero_propio not in out:
+            out.append(p.numero_propio)
+    return out
+
+
+def _orden_compra(g: Grupo) -> str:
+    f = g.factura
+    if f.orden_compra:
+        return f.orden_compra
+    return next((p.orden_compra for d in g.documentos for p in d.paginas if p.orden_compra), "")
+
+
 def fila_grupo(g: Grupo, ruta: Path | None, salida: Path) -> dict:
     f = g.factura
     archivos = [p.archivo + (f" (pág. {p.pagina + 1})" if p.pagina else "")
@@ -74,7 +93,7 @@ def fila_grupo(g: Grupo, ruta: Path | None, salida: Path) -> dict:
         "cuit_receptor": f.cuit_receptor or "",
         "cliente": f.cliente or "",
         "sucursal": _sucursal(g),
-        "orden_compra": f.orden_compra or "",
+        "orden_compra": _orden_compra(g),
         "copias": " + ".join(p.copia or "sin indicar" for p in g.copias),
         "documentos_asociados": " | ".join(_desc_doc(d) for d in g.documentos),
         "numero_anotado_por_cliente": ", ".join(_anotados(g)),
@@ -87,6 +106,7 @@ def fila_grupo(g: Grupo, ruta: Path | None, salida: Path) -> dict:
         "tango": g.tango.resumen() if g.tango else "",
         "diferencias": " | ".join(g.diferencias),
         "notas_en_el_pdf": _notas_dentro(g),
+        "remitos": " | ".join(remitos(g)),
     }
 
 

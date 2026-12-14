@@ -813,6 +813,10 @@ class App(*Base):
                   f"$ {f['importe']}" if f.get("importe") else ""]
         texto = "  ·  ".join(p for p in partes if p)
         texto += f"\nDocumentos: {f.get('documentos_asociados') or 'ninguno'}"
+        extra = [f"Orden de compra: {f['orden_compra']}" if f.get("orden_compra") else "",
+                 f"Remitos: {f['remitos']}" if f.get("remitos") else ""]
+        if any(extra):
+            texto += "\n" + "  ·  ".join(x for x in extra if x)
         if f.get("tango"):
             texto += f"\nTango: {f['tango']}"
         if f.get("diferencias"):
@@ -1028,8 +1032,8 @@ class App(*Base):
             m = re.search(r"Corrige la factura (\S+)", f.get("motivo", ""))
             if m and re.sub(r"\D", "", m.group(1)).endswith(d):  # una NC/ND suelta de esa factura
                 return "nota de la factura"
-            for campo, que in (("documentos_asociados", "documento"), ("numero_anotado_por_cliente", "documento"),
-                               ("orden_compra", "orden de compra")):
+            for campo, que in (("remitos", "remito"), ("documentos_asociados", "documento"),
+                               ("numero_anotado_por_cliente", "documento"), ("orden_compra", "orden de compra")):
                 for num in re.findall(r"\d[\d\-./]*\d|\d", f.get(campo, "")):
                     n = re.sub(r"\D", "", num)
                     if n.endswith(d) or (len(d) >= 6 and d in n):
@@ -1064,7 +1068,7 @@ class App(*Base):
             sub += f" (se muestran las primeras {maximo}: escribí algo más preciso)"
         if not encontradas:
             sub = ("No se encontró nada. Probá con el número sin ceros adelante (por ejemplo 45570), "
-                   "el número del parte o del RECADV, la orden de compra o el nombre de la sucursal.")
+                   "el número del parte, RECADV o remito, la orden de compra o el nombre de la sucursal.")
         self.lbl_busqueda_sub.configure(text=sub)
         for w in self.resultados.winfo_children():
             w.destroy()
@@ -1106,7 +1110,8 @@ class App(*Base):
             fecha = f"{fecha[8:]}/{fecha[5:7]}/{fecha[:4]}"
         datos = [fecha, f.get("cliente", ""), f.get("sucursal", ""),
                  f"$ {f['importe']}" if f.get("importe") else "",
-                 f"OC {f['orden_compra']}" if f.get("orden_compra") else "", f"Tanda: {tanda}"]
+                 f"OC {f['orden_compra']}" if f.get("orden_compra") else "",
+                 f"Remitos {f['remitos']}" if f.get("remitos") else "", f"Tanda: {tanda}"]
         ctk.CTkLabel(c, text="  ·  ".join(x for x in datos if x), font=(FUENTE, 12), text_color=GRIS,
                      anchor="w").pack(fill="x", padx=16)
 

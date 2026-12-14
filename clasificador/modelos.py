@@ -47,6 +47,7 @@ class Pagina:
     cuit_receptor: Optional[str] = None
     cliente: Optional[str] = None
     orden_compra: Optional[str] = None
+    remitos: list[str] = field(default_factory=list)  # remitos propios que figuran en la factura
     entregar_en: Optional[str] = None
 
     documento_de_recepcion: bool = False

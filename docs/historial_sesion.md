@@ -90,5 +90,9 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
    compara (su total por OCR sale muy sucio).
 7. Planilla de reclamos (Excel con las diferencias para mandar al cliente): el usuario la dejó para más
    adelante.
+8. Remitos: el usuario va a mandar ejemplos (remitos propios de Corporación Afiliada del Sur y facturas
+   que los listan). Ajustar `remito_propio.yaml` y el campo `remitos` de `comprobante_propio.yaml`, sumar
+   la muestra y confirmar si el remito se escanea siempre con su factura, y si un remito puede cubrir
+   varias facturas.
 6. Carpetas Año/Mes/Quincena/Día, otros clientes y tipos de documento, IA local (Ollama) para casos
    ilegibles.

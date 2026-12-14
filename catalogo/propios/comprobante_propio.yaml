@@ -29,8 +29,15 @@ tipo_por_titulo:
 
 # Campos que también se leen de la factura aunque el QR haya funcionado.
 campos_extra:
+  # El número va a la derecha, en alguna de las 3 líneas que siguen al rótulo (junto al CUIT del cliente).
   orden_compra:
-    regex: 'ORDEN\s*DE\s*COMPRA[^\n]*\n[^\n]*?(\d{2}-\d{4}-\d{6,8}|\d{8,12})\s*\|?\s*$'
+    regex: 'ORDEN\s*DE\s*COMPRA\s*:?((?:[^\n]*\n?){0,3})'
+    formato: orden_compra
+  # Remitos propios de la operación ("REMITO: 0012-00020790", "Remitos: R 0012-00020790 / R 0012-00020791").
+  # PROVISORIO: ajustar con las facturas de ejemplo de Corporación Afiliada del Sur.
+  remitos:
+    regex: '\bREM(?:ITO)?S?\b\.?\s*(?:N[°ºo*.]*\s*)?:?((?:\s*(?:R\s*:?)?\s*(?:[0-9OoSIl]{4,5}\s*[-–]\s*[0-9OoSIl]{8}|\d{12,13})\s*[/,;y|-]?)+)'
+    formato: comprobantes
   entregar_en:
     regex: 'ENTREGAR\s*EN\s*:?\s*([A-Z0-9 .ÁÉÍÓÚÑ]+?)\s{1,}(?:DESCUENTO|\||$)'
   razon_social:

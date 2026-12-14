@@ -76,5 +76,12 @@ invalidar la caché.
   `.para_corregir.json` para la ventana y la huella de sus correcciones en el manifiesto.
 - Resumen mensual por cliente (`clasificador/resumen.py`): Excel desde todos los índices, sin repetir
   números; se arma después de procesar.
+- Remitos propios (sobre todo Corporación Afiliada del Sur): tipo `catalogo/propios/remito_propio.yaml`
+  (no es `propio: true`, se trata como documento) y campo `remitos` de la factura. Se asocia por la factura
+  que indica el remito o, si no se lee, por la factura que lo lista; si las dos dicen cosas distintas, a
+  revisar. Columna `remitos` del índice (lista de la factura + escaneados), buscable en la ventana.
+  Las expresiones son PROVISORIAS hasta tener remitos y facturas de ejemplo del cliente.
+- Orden de compra de la factura: formato `orden_compra` (número de 8 a 12 cifras en las 3 líneas que
+  siguen al rótulo, sin CUIT ni fechas). Con las muestras: 51 de 53 facturas.
 - Tango (`clasificador/tango.py`): solo lectura del último `.xlsx` en `<salida>/Tango/`. Si cambia
   el Excel, las tandas se rehacen (firma en el manifiesto). Un importe distinto es observación, no Otros.

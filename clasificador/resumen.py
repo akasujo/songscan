@@ -182,12 +182,13 @@ def escribir(salida: Path) -> Path | None:
     # Detalle: todos los comprobantes, para filtrar en Excel.
     ws = wb.create_sheet("Detalle")
     cols_det = [("Mes", 16), ("Cliente", 34), ("Comprobante", 20), ("Fecha", 12), ("Importe", 15),
-                ("Estado", 10), ("Documentos", 50), ("Diferencias", 40), ("Tanda", 26), ("Archivo", 60)]
+                ("Estado", 10), ("Orden de compra", 16), ("Remitos", 30), ("Documentos", 50), ("Diferencias", 40), ("Tanda", 26), ("Archivo", 60)]
     cabecera(ws, 1, cols_det)
     for r, f in enumerate(sorted(filas, key=lambda f: (f.get("fecha", ""), f.get("cliente", ""), f.get("numero", ""))), 2):
         valores = [nombre_mes((f.get("fecha") or "")[:7]) if f.get("fecha") else "Sin fecha",
                    f.get("cliente") or "Sin cliente", f.get("numero", ""), f.get("fecha", ""),
-                   _importe(f.get("importe", "")), f.get("estado", ""), f.get("documentos_asociados", ""),
+                   _importe(f.get("importe", "")), f.get("estado", ""), f.get("orden_compra", ""),
+                   f.get("remitos", ""), f.get("documentos_asociados", ""),
                    f.get("diferencias", ""), f.get("tanda", ""), f.get("ruta_salida", "")]
         for col, v in enumerate(valores, 1):
             c = ws.cell(r, col, v)
