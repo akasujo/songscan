@@ -47,8 +47,21 @@
      la que empieza el nombre del archivo: *Escaneo 2026-12-11*. No hace falta moverlos.
    - A la izquierda, cada tanda muestra su estado: *Procesando 40%*, *Lista*, *N para revisar*…
    - A la derecha, el resultado: los totales (tocando uno se filtra la lista) y las facturas.
-     Rojo = con problemas, amarillo = sin documentos. Al elegir una factura se ve abajo el motivo;
-     **doble clic abre el PDF**. Las pestañas *Problemas y avisos* y *Registro* muestran el LEEME y el log.
+     Rojo = con problemas, amarillo = sin documentos, violeta = diferencias para revisar. Al elegir una
+     factura se ve abajo el motivo; **doble clic abre el PDF**. Las pestañas *Problemas y avisos* y
+     *Registro* muestran el LEEME y el log.
+   - **✏ Corregir…** (cuando la tanda tiene problemas): para cada documento que el programa no pudo
+     asociar seguro, se elige o escribe el número de la factura con la que va (alcanza con `50101`), o
+     *No va con ninguna factura*; para una factura sin número legible, se escribe su número. *Ver* abre
+     el PDF. Al guardar, la tanda se rehace sola y la factura pasa a la carpeta de su cliente, con la
+     anotación "asociado a mano". Las correcciones quedan en `.correcciones.json` de la carpeta de
+     resultados (por contenido de cada hoja: valen aunque se rehaga la tanda). Los escaneos no se tocan.
+     Si se elige una factura de otra tanda, el documento se agrega al PDF de esa factura.
+   - **📊 Resumen mensual** arma y abre `Resumen mensual por cliente.xlsx` (se actualiza solo después de
+     cada tanda): una hoja por mes con una fila por cliente (facturas, importe, con y sin documentos, con
+     problemas, con diferencias, notas de crédito y débito, neto) y una hoja *Detalle* para filtrar.
+     Una factura escaneada dos veces cuenta una sola vez. Sin ventana: `procesar.bat` también lo arma, y
+     en una consola `python -m clasificador resumen-mensual`.
    - En **⚙ Carpetas** se cambian las carpetas y se puede marcar que el programa se abra al iniciar
      Windows, para que procese solo todo el día.
 
@@ -68,6 +81,17 @@
      qué tanda está. Si su factura no está en ninguna tanda escaneada, la nota va a la carpeta
      **`NC sin factura`** de su tanda; cuando se escanee la factura, la tanda se rehace sola y la nota
      pasa a la carpeta del cliente.
+   - **Diferencias para revisar:** si la cantidad de mercadería de la factura (*CANT. MERCADERIA*) no
+     coincide con lo que dice el parte de recepción (fila *Total Parte*: unidades, kilos o bultos) o el
+     RECADV, la factura queda en la carpeta de su cliente pero se anota la diferencia (columna
+     `diferencias` del índice, tarjeta violeta en la ventana y sección *Diferencias para revisar* del
+     LEEME), para que una persona vea si corresponde una nota de crédito. Si alguna cifra no se pudo leer
+     bien, no se compara (mejor no avisar algo falso). También se avisa cuando las notas de crédito de una
+     factura suman más que la factura.
+   - **Factura escaneada otra vez** (por ejemplo, llega el parte días después y se escanea de nuevo con la
+     factura): lo que no tenía (el parte, el DUPLICADO) se **agrega al final del PDF que ya existía** en la
+     otra tanda; no se arma otro PDF. En el índice de la tanda nueva figura dónde quedó, y el de la tanda
+     vieja dice qué se le agregó. Rehacer cualquiera de las dos da lo mismo.
    - **Buscar:** en la barra de arriba de la ventana se escribe el número de factura (sin ceros
      adelante, por ejemplo `45570`), el de un parte, RECADV o remito, la orden de compra o la sucursal.
      Busca en todas las tandas y muestra cada factura con sus documentos y el botón para abrir el PDF.

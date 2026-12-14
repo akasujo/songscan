@@ -548,3 +548,38 @@ def test_factura_escaneada_dos_veces_va_al_mismo_pdf(tipos, tmp_path):
                         tipo_cmp=1, tipo_nombre="Factura A")
     _tanda(tipos, salida, "Escaneo 2026-12-11", ea, [sin_numero])
     assert not aportes_vigentes(man, salida, "Escaneo 2026-12-13")
+
+
+def test_correcciones_a_mano(tipos, tmp_path):
+    from clasificador import correcciones
+    fac = _fac("1_0001.pdf", "0012-00050101", carpeta="")
+    parte = _doc("1_0002.pdf", "cencosud_parte_recepcion", "0012-00059999", crudo="1200059999",
+                 n_propio="15-1", carpeta="")
+    sin_num = Pagina(archivo="1_0003.pdf", pagina=0, hash="1_0003.pdf", tipo="comprobante_propio", propio=True,
+                     tipo_cmp=1, tipo_nombre="Factura A")
+    recadv = _doc("1_0004.pdf", "cencosud_recadv", None, carpeta="")
+    res = agrupar([fac, parte, sin_num, recadv], tipos, PISTAS)
+    assert all(g.problemas for g in res.grupos)  # parte con otro número; factura sin número (+ RECADV)
+    items = correcciones.para_corregir(res, {"grupos": {}, "documentos": {}}, tmp_path)["items"]
+    assert [i["tipo"] for i in items] == ["documento", "factura", "documento"]
+    assert items[0]["sugerida"] == "0012-00050101" and items[0]["leido"] == "1200059999"
+
+    assert correcciones.numero("50107", [12]) == "0012-00050107"
+    correcciones.guardar(tmp_path, {
+        correcciones.clave(parte): {"factura": "0012-00050101"},      # confirmar: es de esta factura
+        correcciones.clave(sin_num): {"numero": "0012-00050107"},     # el número que no se pudo leer
+        correcciones.clave(recadv): {"factura": "0012-00050107"}})
+    datos = correcciones.leer(tmp_path)
+    f1 = correcciones.firma(datos, ["1_0002.pdf", "1_0003.pdf", "1_0004.pdf"])
+    assert f1 and correcciones.firma(datos, ["otro"]) == ""
+    paginas = [fac, parte, sin_num, recadv]
+    assert correcciones.aplicar(paginas, datos) == 3
+    res = agrupar(paginas, tipos, PISTAS)
+    g = {g.numero: g for g in res.grupos}
+    assert set(g) == {"0012-00050101", "0012-00050107"}
+    assert not g["0012-00050101"].problemas and g["0012-00050101"].documentos[0].metodo_vinculo == "a_mano"
+    assert any("asociado a mano (el cliente anotó «1200059999»)" in o for o in g["0012-00050101"].observaciones)
+    assert not g["0012-00050107"].problemas and g["0012-00050107"].documentos
+    # Borrar una corrección cambia la huella (la tanda se rehace sola).
+    correcciones.guardar(tmp_path, {correcciones.clave(recadv): {}})
+    assert correcciones.firma(correcciones.leer(tmp_path), ["1_0002.pdf", "1_0003.pdf", "1_0004.pdf"]) != f1

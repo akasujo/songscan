@@ -21,6 +21,7 @@ class Resultado:
     sin_asignar: list[Documento] = field(default_factory=list)   # documentos que no se pudieron asociar
     otros: list[Documento] = field(default_factory=list)         # p. ej. listados (no son de una operación)
     observaciones: list[str] = field(default_factory=list)
+    agregados_a_mano: dict[str, str] = field(default_factory=dict)  # factura -> tanda a cuyo PDF se agregó
 
 
 def tanda(p: Pagina) -> str:
@@ -149,9 +150,18 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
 
         regla = (tipo.regla_vinculo("orden_escaneo") if tipo else {}) or {}
         nombre = p.tipo_nombre
+        a_mano = any(q.a_mano for q in doc.paginas)
         if ref and ref in grupos:
-            doc.metodo_vinculo = "numero"
+            doc.metodo_vinculo = "a_mano" if a_mano else "numero"
             grupos[ref].documentos.append(doc)
+            if a_mano:
+                leido = next((q.ref_crudo for q in doc.paginas if q.ref_crudo), None)
+                grupos[ref].observaciones.append(
+                    f"{nombre}: asociado a mano" + (f" (el cliente anotó «{leido}»)." if leido else "."))
+        elif a_mano and ref and not p.es_nota:
+            doc.metodo_vinculo = "a_mano"
+            doc.problema = f"{nombre}: se indicó a mano que va con la factura {ref}, que no está en este lote."
+            res.sin_asignar.append(doc)
         elif p.es_nota:
             # NC o ND propia cuya factura no está en el lote (lo normal: se hacen días después).
             # Nunca se pega a la factura escaneada antes: va sola, con el número de la factura que corrige.

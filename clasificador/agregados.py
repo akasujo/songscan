@@ -201,8 +201,36 @@ def unir_con_otras_tandas(res, salida: Path, tanda: str, entrada: Path, facturas
         else:
             g.observaciones.append(f"Ya se había escaneado en la tanda «{dueña}» con todo lo que trae ahora: "
                                    "no se agregó nada.")
+    # Documentos que una persona indicó que van con una factura de otra tanda: se agregan a ese PDF.
+    a_mano: dict[str, list] = {}
+    for d in res.sin_asignar:
+        ref = d.principal.factura_ref
+        if d.metodo_vinculo == "a_mano" and ref in otras:
+            a_mano.setdefault(ref, []).append(d)
+    for numero, docs in a_mano.items():
+        dueña, fila = otras[numero]
+        ruta_dueña = Path(salida) / dueña / fila.get("ruta_salida", "")
+        e = datos.get(numero)
+        if e is None or e.get("tanda") != dueña:
+            if not ruta_dueña.is_file():
+                continue
+            e = {"tanda": dueña, "ruta": Path(fila["ruta_salida"]).as_posix(), "base": _paginas(ruta_dueña),
+                 "docs_base": fila.get("documentos_asociados") or "", "motivo_base": fila.get("motivo", ""),
+                 "aportes": {}}
+        aporte = {"paginas": [{"archivo": str(Path(entrada) / q.archivo), "pagina": q.pagina, "rotacion": q.rotacion}
+                              for d in docs for q in d.paginas],
+                  "descripcion": [f"{_desc_doc(d)} (a mano)" for d in docs]}
+        if e["aportes"].get(tanda) != aporte or datos.get(numero) is not e:
+            e["aportes"][tanda] = aporte
+            datos[numero] = e
+            tocadas.add(numero)
+        for d in docs:
+            res.sin_asignar.remove(d)
+            res.observaciones.append(f"{_desc_doc(d)}: se indicó a mano que va con la factura {numero}; "
+                                     f"se agregó a su PDF en la tanda «{dueña}».")
+        res.agregados_a_mano[numero] = dueña
     # Aportes de esta tanda que ya no corresponden (se rehízo y cambió): se sacan.
-    marcadas = {g.numero for g in res.grupos if g.agregado_a}
+    marcadas = {g.numero for g in res.grupos if g.agregado_a} | set(res.agregados_a_mano)
     for numero, e in datos.items():
         if tanda in e.get("aportes", {}) and numero not in marcadas:
             e["aportes"].pop(tanda)

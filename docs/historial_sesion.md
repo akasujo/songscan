@@ -62,6 +62,12 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
   documento sin asociar en vez de pegarse por orden). Caché y manifiestos ahora tienen en cuenta el
   catálogo. Los .bat nuevos no se probaron en Windows.
 
+- Pedido del usuario (14/12): diferencias factura/partes para revisar NC, factura reescaneada al mismo
+  PDF, aviso de NC mayor que la factura, corregir desde la ventana y resumen mensual por cliente. La
+  planilla de reclamos quedó para más adelante (decisión del usuario). El parte de Cencosud trae
+  cantidades (unidades, kilos, bultos), no importes: se compara cantidad. La factura a veces cuenta
+  unidades (480 empanadas) y a veces bultos (6 maples), por eso se acepta cualquier columna.
+
 ## Datos de contexto
 
 - Emisor: Industrias Alimenticias Song S.A., CUIT 30-65558762-0, punto de venta 12.
@@ -79,7 +85,10 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
 2. Confirmar el CSV esperado de Grupo L y el criterio del dígito faltante.
 3. Capa de texto OCR en los PDF de salida (búsqueda en Windows, menos tokens).
 4. Validación contra un listado exportado de Tango (solo lectura).
-5. Comparar cantidades facturadas contra recibidas (Comprobante Recepción / partes), con una tabla de
-   equivalencias entre códigos propios y de Cencosud (p. ej. 10513 ↔ 31911463007).
+5. Comparar cantidades por artículo (hoy se compara el total), con una tabla de equivalencias entre
+   códigos propios y de Cencosud (p. ej. 10513 ↔ 31911463007). El Comprobante Recepción todavía no se
+   compara (su total por OCR sale muy sucio).
+7. Planilla de reclamos (Excel con las diferencias para mandar al cliente): el usuario la dejó para más
+   adelante.
 6. Carpetas Año/Mes/Quincena/Día, otros clientes y tipos de documento, IA local (Ollama) para casos
    ilegibles.

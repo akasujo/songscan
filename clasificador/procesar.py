@@ -17,7 +17,7 @@ from .config import Config
 from .escaneo import Cache, Entrada, analizar_entradas, listar
 from .exportar import exportar
 from .reportar import escribir_indice, escribir_leeme, escribir_log, fila_grupo
-from . import agregados
+from . import agregados, correcciones
 
 MANIFIESTO = ".manifiesto.json"
 # Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
@@ -96,6 +96,9 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
 
     cache = Cache(salida / ".cache_analisis.json", firmas)
     paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso)
+    datos_corr = correcciones.leer(salida)
+    if correcciones.aplicar(paginas, datos_corr):
+        aviso("  Se aplicaron correcciones hechas a mano.")
     tipos = cargar_catalogo(cfg.catalogo)
     res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
     if firma_tango:
@@ -115,6 +118,10 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     creados.append(escribir_indice(res, rutas, destino))
     agregados.registrar_dueña(salida, lote, res, rutas, {g.numero: fila_grupo(g, rutas["grupos"].get(id(g)), destino)
                                                          for g in res.grupos}, aviso)
+    para = correcciones.para_corregir(res, rutas, destino)
+    if para["items"]:
+        _escribir_json(destino / correcciones.PARA_CORREGIR, para)
+        creados.append(destino / correcciones.PARA_CORREGIR)
     leeme = escribir_leeme(res, rutas, destino, lote)
     if leeme:
         creados.append(leeme)
@@ -130,7 +137,8 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         "catalogo": {t: firma_de_tipo(t, firmas) for t in sorted({p.tipo for p in paginas})},
         "archivos": sorted(str(p.relative_to(destino)) for p in creados),
         "notas_sin_factura": sorted({_ref_nota(g) for g in res.grupos if g.sin_factura} - {None}),
-        "agregados": {g.numero: g.agregado_a[0] for g in res.grupos if g.agregado_a},
+        "agregados": {**{g.numero: g.agregado_a[0] for g in res.grupos if g.agregado_a}, **res.agregados_a_mano},
+        "correcciones": correcciones.firma(datos_corr, hashes),
     })
     for e in entradas:
         registro[e.hash] = lote
@@ -192,10 +200,13 @@ def importe_de_texto(texto: str) -> float | None:
 
 
 def hay_que_rehacer(manifiesto: dict, salida: Path, lote: str) -> bool:
-    """Algo de otras tandas cambió lo que corresponde a esta: llegó la factura de una nota que estaba
-    en «NC sin factura», o la tanda a cuyo PDF se agregaron hojas se rehízo y ya no las tiene."""
+    """Algo fuera de esta tanda cambió lo que le corresponde: llegó la factura de una nota que estaba
+    en «NC sin factura», la tanda a cuyo PDF se agregaron hojas se rehízo y ya no las tiene, o una
+    persona corrigió a mano alguna de sus páginas."""
     return (facturas_aparecidas(manifiesto, salida, lote)
-            or not agregados.aportes_vigentes(manifiesto, salida, lote))
+            or not agregados.aportes_vigentes(manifiesto, salida, lote)
+            or manifiesto.get("correcciones", "") != correcciones.firma(correcciones.leer(salida),
+                                                                        manifiesto.get("hashes") or []))
 
 
 def facturas_aparecidas(manifiesto: dict, salida: Path, lote: str) -> bool:
@@ -278,6 +289,9 @@ def resumir(res: Resultado) -> list[str]:
         sin = sum(1 for g in notas if g.sin_factura)
         if sin:
             lineas.append(f"  De esas, {sin} sin factura escaneada todavía: van a la carpeta «NC sin factura».")
+    agregadas = sum(1 for g in res.grupos if g.agregado_a)
+    if agregadas:
+        lineas.append(f"  De esas, {agregadas} ya estaban en otra tanda: lo nuevo se agregó a su PDF.")
     dif = sum(1 for g in res.grupos if g.diferencias)
     if dif:
         lineas.append(f"Con diferencias para revisar (cantidades o notas de crédito): {dif} (ver el LEEME en Otros)")

@@ -61,5 +61,20 @@ invalidar la caché.
 - Nombre del cliente (`clasificador/clientes.py`): config.yaml > Tango (por número de factura) >
   CUIT aprendido (`<salida>/.clientes.json`) > razón social por OCR si es plausible > "CUIT xx-…".
   Sin QR, el CUIT del cliente se lee del texto y solo se acepta si cumple el dígito verificador.
+- Diferencias (`agrupar.comparar_cantidades`): CANT. MERCADERIA de la factura contra el total del parte
+  (`cifras_total`: unidades/kilos/bultos, sin columnas vacías; la factura cuenta unidades, kilos o bultos
+  según el producto, así que hay diferencia solo si no coincide con ninguna) y del RECADV (`cantidad`).
+  Cifra ilegible → no se compara. Es observación (columna `diferencias`), nunca Otros. Validado con el
+  reclamo real: 5 de 35, entre ellas una con "cod. 11910 no se recibió" en el parte. NC que suman más que
+  su factura: también observación.
+- Factura reescaneada en otra tanda (`clasificador/agregados.py`, `<salida>/.agregados.json`): lo nuevo
+  se agrega al PDF de la tanda dueña, que se rearma desde sus hojas propias + aportes (idempotente). La
+  fila de la tanda nueva apunta con `../<tanda>/...`. Si la dueña se rehace y la factura ya no está bien,
+  la otra se rehace sola (`procesar.hay_que_rehacer`).
+- Correcciones a mano (`clasificador/correcciones.py`, `<salida>/.correcciones.json`, por hash de archivo
+  y página): factura de un documento, número de una factura ilegible u "otro". La tanda guarda
+  `.para_corregir.json` para la ventana y la huella de sus correcciones en el manifiesto.
+- Resumen mensual por cliente (`clasificador/resumen.py`): Excel desde todos los índices, sin repetir
+  números; se arma después de procesar.
 - Tango (`clasificador/tango.py`): solo lectura del último `.xlsx` en `<salida>/Tango/`. Si cambia
   el Excel, las tandas se rehacen (firma en el manifiesto). Un importe distinto es observación, no Otros.
