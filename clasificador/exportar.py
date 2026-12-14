@@ -81,6 +81,10 @@ def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
     rutas_grupo: dict[int, Path] = {}
     rutas_doc: dict[int, Path] = {}
     for g in res.grupos:
+        if g.agregado_a:  # ya estaba en otra tanda: sus hojas nuevas se agregaron a ese PDF
+            dueña, ruta = g.agregado_a
+            rutas_grupo[id(g)] = salida.parent / dueña / ruta
+            continue
         carpeta = salida / carpeta_grupo(g)
         destino = nombre_libre(carpeta, g.numero, usados=usados)
         combinar(paginas_de_grupo(g), lote, destino)

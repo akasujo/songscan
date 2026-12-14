@@ -23,6 +23,12 @@ campos:
     regex: 'CC\s*Receptor\s*:?\s*(\d{3,4})\s*-\s*([^\n|]+?)\s+Proveedor'
   numero_propio:
     regex: 'Scanning\s*Parte\s*:?\s*(\d{2}-\d{4}-\d{8})'
+  # Fila "Total Parte: 480,000 2,000" (unidades, kilos y bultos; las vacías no aparecen), para comparar
+  # con la cantidad de la factura, que según el producto cuenta unidades, kilos o bultos.
+  # Si alguna cifra no tiene coma decimal no se usa (el OCR a veces la pierde).
+  cifras_total:
+    regex: 'Total\s*Parte\s*:?([^\n]*)'
+    formato: cifras
   # Respaldo: el número del pie (código de barras impreso), p. ej. "15-0235-10142652"
   numero_pie:
     regex: '\b(15-\d{4}-\d{8})\b'

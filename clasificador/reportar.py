@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import csv
+import os
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from .agrupar import Resultado
-from .modelos import Documento, Grupo, Pagina
+from .modelos import TIPOS_NC, Documento, Grupo, Pagina
 
 COLUMNAS = [
     "numero", "tipo", "fecha", "importe", "cuit_receptor", "cliente", "sucursal", "orden_compra",
     "copias", "documentos_asociados", "numero_anotado_por_cliente", "estado", "motivo",
-    "metodo_lectura", "archivos_origen", "ruta_salida", "cod_cliente_tango", "tango",
+    "metodo_lectura", "archivos_origen", "ruta_salida", "cod_cliente_tango", "tango", "diferencias",
+    "notas_en_el_pdf",
 ]
 
 
@@ -50,6 +52,16 @@ def _anotados(g: Grupo) -> list[str]:
     return out
 
 
+def _notas_dentro(g: Grupo) -> str:
+    """Notas de crédito o débito que van dentro del PDF de la factura: "NC 0012-00009356 1.200,00"."""
+    vistas = {}
+    for d in g.documentos:
+        p = d.principal
+        if p.es_nota and p.numero and p.numero not in vistas:
+            vistas[p.numero] = f"{'NC' if p.tipo_cmp in TIPOS_NC else 'ND'} {p.numero} {_importe(p.importe)}".strip()
+    return " | ".join(vistas.values())
+
+
 def fila_grupo(g: Grupo, ruta: Path | None, salida: Path) -> dict:
     f = g.factura
     archivos = [p.archivo + (f" (pág. {p.pagina + 1})" if p.pagina else "")
@@ -70,9 +82,11 @@ def fila_grupo(g: Grupo, ruta: Path | None, salida: Path) -> dict:
         "motivo": " / ".join(g.problemas + g.observaciones),
         "metodo_lectura": f.metodo,
         "archivos_origen": " | ".join(archivos),
-        "ruta_salida": str(ruta.relative_to(salida)) if ruta else "",
+        "ruta_salida": os.path.relpath(ruta, salida) if ruta else "",
         "cod_cliente_tango": g.tango.cod_cli if g.tango else "",
         "tango": g.tango.resumen() if g.tango else "",
+        "diferencias": " | ".join(g.diferencias),
+        "notas_en_el_pdf": _notas_dentro(g),
     }
 
 
@@ -89,7 +103,8 @@ def escribir_indice(res: Resultado, rutas: dict, salida: Path) -> Path:
 
 def escribir_leeme(res: Resultado, rutas: dict, salida: Path, lote: str) -> Path | None:
     problemas = [g for g in res.grupos if g.tiene_problemas]
-    if not problemas and not res.sin_asignar and not res.otros and not res.observaciones:
+    diferencias = [g for g in res.grupos if g.diferencias and not g.tiene_problemas]
+    if not problemas and not res.sin_asignar and not res.otros and not res.observaciones and not diferencias:
         return None
     destino = salida / "Otros" / "LEEME - Problemas de cada factura.txt"
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +131,15 @@ def escribir_leeme(res: Resultado, rutas: dict, salida: Path, lote: str) -> Path
         ruta = rutas["grupos"].get(id(g))
         if ruta:
             L.append(f"   Archivo: {ruta.name}")
+        L.append("")
+    if diferencias:
+        L += [f"DIFERENCIAS PARA REVISAR ({len(diferencias)}) - la factura está en la carpeta de su cliente",
+              "=" * 40, ""]
+        for g in diferencias:
+            ruta = rutas["grupos"].get(id(g))
+            L.append(f"- {g.titulo}" + (f" ({g.factura.cliente})" if g.factura.cliente else "")
+                     + (f": {os.path.relpath(ruta, salida)}" if ruta else ""))
+            L += [f"   {o}" for o in g.observaciones if o.startswith(("Diferencia", "La nota de crédito", "Las notas"))]
         L.append("")
     if res.sin_asignar:
         L += ["DOCUMENTOS QUE NO SE PUDIERON ASOCIAR", "=" * 40, ""]
@@ -161,7 +185,7 @@ def escribir_log(paginas: list[Pagina], res: Resultado, rutas: dict, salida: Pat
     for g in res.grupos:
         ruta = rutas["grupos"].get(id(g))
         L.append(f"{g.titulo}: {len(g.copias)} copia(s), {len(g.documentos)} documento(s) -> "
-                 f"{ruta.relative_to(salida) if ruta else '?'}")
+                 f"{os.path.relpath(ruta, salida) if ruta else '?'}")
         for d in g.documentos:
             L.append(f"    + {_desc_doc(d)} [vínculo: {d.metodo_vinculo}]" + (f" ⚠ {d.problema}" if d.problema else ""))
     for d in res.sin_asignar:

@@ -21,6 +21,11 @@ campos:
   fecha_doc:
     regex: 'Fecha\s*del\s*RECADV\s*:?\s*(\d{2}/\d{2}/\d{4})'
     formato: fecha
+  # Total recibido, de la fila final "Total  55  166600.00" (cantidad e importe), para comparar con la
+  # cantidad de la factura.
+  cantidad:
+    regex: '^[^\n]*\bTotal\b[^\n\d]*(\d{1,6}(?:[.,]\d{1,3})?)\s+\d[\d.,]*\d[\s|.]*$'
+    formato: importe
   fecha_entrega:
     regex: 'Fecha\s*de\s*la\s*entrega\s*:?\s*(\d{2}/\d{2}/\d{4})'
     formato: fecha

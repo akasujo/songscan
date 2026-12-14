@@ -8,14 +8,16 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .agrupar import Resultado, agrupar, ordenar_grupos
+from .agrupar import Resultado, agrupar, aviso_notas, ordenar_grupos
+from .modelos import TIPOS_NC
 from . import tango
 from .catalogo import cargar_catalogo, firma_de_tipo, firmas_catalogo
 from .clientes import Directorio, completar_clientes
 from .config import Config
 from .escaneo import Cache, Entrada, analizar_entradas, listar
 from .exportar import exportar
-from .reportar import escribir_indice, escribir_leeme, escribir_log
+from .reportar import escribir_indice, escribir_leeme, escribir_log, fila_grupo
+from . import agregados
 
 MANIFIESTO = ".manifiesto.json"
 # Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
@@ -88,7 +90,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     firmas = firmas_catalogo(cfg.catalogo)
     if (not forzar and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA
             and manifiesto.get("tango", "") == firma_tango and catalogo_vigente(manifiesto, firmas)
-            and not facturas_aparecidas(manifiesto, salida, lote)):
+            and not hay_que_rehacer(manifiesto, salida, lote)):
         aviso(f"El lote \"{lote}\" ya está procesado y no cambió: no se hace nada (usar --forzar para rehacerlo).")
         return None, destino
 
@@ -101,14 +103,18 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     completar_clientes(res, cfg, Directorio(salida), facturas_tango)
     _cruzar_con_tango(res)
     _ubicar_facturas_de_notas(res, salida, lote)
+    agregados.unir_con_otras_tandas(res, salida, lote, entrada, _facturas_de_otras_tandas(salida, lote), aviso)
     ordenar_grupos(res)  # el nombre del cliente o la fecha pudieron completarse recién
 
     if manifiesto:
         _limpiar_salida_anterior(destino, manifiesto)
     destino.mkdir(parents=True, exist_ok=True)
     rutas = exportar(res, entrada, destino)
-    creados = list(rutas["grupos"].values()) + list(set(rutas["documentos"].values()))
+    # Solo lo de esta tanda (una factura escaneada otra vez apunta al PDF de la tanda anterior).
+    creados = [r for r in rutas["grupos"].values() if destino in r.parents] + list(set(rutas["documentos"].values()))
     creados.append(escribir_indice(res, rutas, destino))
+    agregados.registrar_dueña(salida, lote, res, rutas, {g.numero: fila_grupo(g, rutas["grupos"].get(id(g)), destino)
+                                                         for g in res.grupos}, aviso)
     leeme = escribir_leeme(res, rutas, destino, lote)
     if leeme:
         creados.append(leeme)
@@ -124,6 +130,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         "catalogo": {t: firma_de_tipo(t, firmas) for t in sorted({p.tipo for p in paginas})},
         "archivos": sorted(str(p.relative_to(destino)) for p in creados),
         "notas_sin_factura": sorted({_ref_nota(g) for g in res.grupos if g.sin_factura} - {None}),
+        "agregados": {g.numero: g.agregado_a[0] for g in res.grupos if g.agregado_a},
     })
     for e in entradas:
         registro[e.hash] = lote
@@ -155,8 +162,8 @@ def _ref_nota(g) -> str | None:
     return None
 
 
-def _facturas_de_otras_tandas(salida: Path, lote: str):
-    """(tanda, fila del índice) de cada factura de las otras tandas ya procesadas."""
+def _filas_de_otras_tandas(salida: Path, lote: str):
+    """(tanda, fila del índice) de cada fila de las otras tandas ya procesadas."""
     for indice in sorted(salida.glob("*/indice.csv")):
         if indice.parent.name == lote:
             continue
@@ -166,8 +173,29 @@ def _facturas_de_otras_tandas(salida: Path, lote: str):
         except OSError:
             continue
         for fila in filas:
-            if not fila.get("numero", "").startswith(("NC ", "ND ")):
-                yield indice.parent.name, fila
+            yield indice.parent.name, fila
+
+
+def _facturas_de_otras_tandas(salida: Path, lote: str):
+    """(tanda, fila del índice) de cada factura de las otras tandas ya procesadas."""
+    for tanda, fila in _filas_de_otras_tandas(salida, lote):
+        if not fila.get("numero", "").startswith(("NC ", "ND ")):
+            yield tanda, fila
+
+
+def importe_de_texto(texto: str) -> float | None:
+    """ "1.234,56" (como lo escribe el índice) -> 1234.56"""
+    try:
+        return float(texto.replace(".", "").replace(",", ".")) if texto else None
+    except ValueError:
+        return None
+
+
+def hay_que_rehacer(manifiesto: dict, salida: Path, lote: str) -> bool:
+    """Algo de otras tandas cambió lo que corresponde a esta: llegó la factura de una nota que estaba
+    en «NC sin factura», o la tanda a cuyo PDF se agregaron hojas se rehízo y ya no las tiene."""
+    return (facturas_aparecidas(manifiesto, salida, lote)
+            or not agregados.aportes_vigentes(manifiesto, salida, lote))
 
 
 def facturas_aparecidas(manifiesto: dict, salida: Path, lote: str) -> bool:
@@ -189,11 +217,29 @@ def _ubicar_facturas_de_notas(res: Resultado, salida: Path, lote: str) -> None:
                     sueltas.setdefault(m.group(1), []).append((g, o))
     if not sueltas:
         return
+    # Notas de crédito de las otras tandas, para sumarlas al comparar con la factura.
+    otras_nc: dict[str, dict[str, float]] = {}
+    for _, fila in _filas_de_otras_tandas(salida, lote):
+        m = re.search(r"Corrige la factura (\S+?),", fila.get("motivo", ""))
+        imp = importe_de_texto(fila.get("importe", ""))
+        if m and fila.get("numero", "").startswith("NC ") and imp is not None:
+            otras_nc.setdefault(m.group(1), {})[fila["numero"][3:]] = imp
     for tanda, fila in _facturas_de_otras_tandas(salida, lote):
-        for g, o in sueltas.pop(fila.get("numero", ""), []):
+        notas = sueltas.pop(fila.get("numero", ""), [])
+        for g, o in notas:
             donde = f"{tanda}/{fila.get('ruta_salida', '')}".rstrip("/")
             g.observaciones[g.observaciones.index(o)] = (
                 f"Corrige la factura {fila['numero']}, que está en la tanda «{tanda}» ({donde}).")
+        importe = importe_de_texto(fila.get("importe", ""))
+        if notas and importe is not None:
+            nc = dict(otras_nc.get(fila["numero"], {}))
+            nc.update({g.factura.numero: g.factura.importe for g, _ in notas
+                       if g.factura.tipo_cmp in TIPOS_NC and g.factura.importe is not None and g.factura.numero})
+            aviso = aviso_notas(nc, importe)
+            for g, _ in notas:
+                if aviso and g.factura.tipo_cmp in TIPOS_NC:
+                    g.observaciones.append(aviso)
+                    g.diferencias.append("NC mayor que la factura")
     for numero, notas in sueltas.items():
         for g, o in notas:
             g.sin_factura = True
@@ -232,5 +278,8 @@ def resumir(res: Resultado) -> list[str]:
         sin = sum(1 for g in notas if g.sin_factura)
         if sin:
             lineas.append(f"  De esas, {sin} sin factura escaneada todavía: van a la carpeta «NC sin factura».")
+    dif = sum(1 for g in res.grupos if g.diferencias)
+    if dif:
+        lineas.append(f"Con diferencias para revisar (cantidades o notas de crédito): {dif} (ver el LEEME en Otros)")
     lineas.append(f"Documentos sin asociar: {len(res.sin_asignar)}. Otros (listados, etc.): {len(res.otros)}")
     return lineas

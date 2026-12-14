@@ -383,3 +383,168 @@ def test_cambio_de_catalogo_solo_reanaliza_lo_afectado(tmp_path):
     assert not catalogo_vigente(man, f2)
     assert catalogo_vigente({"catalogo": {"tipo_a": f1["tipo_a"]}}, f2)  # sin desconocidas: no se rehace
     assert catalogo_vigente({}, f2)  # manifiestos viejos: no se rehacen solos
+
+
+# ------------------------------------------------------------------ diferencias y notas mayores
+
+def test_cantidad_de_parte_y_recadv_se_lee(tipos):
+    from clasificador.catalogo import extraer
+    t = {x.id: x for x in tipos}
+    campos = t["cencosud_parte_recepcion"].campos
+    parte = "Nro. Documento: 1200016380\nTotal Parte: 9,000 30,000 39,000 |\nFecha: 8/8/2026"
+    assert extraer(parte, campos, [12])["cifras_total"] == [9.0, 30.0, 39.0]
+    assert extraer("Total Parte: 1.480,000 2,000", campos, [12])["cifras_total"] == [1480.0, 2.0]
+    # Una cifra sin coma (el OCR la perdió) invalida la fila entera: no se compara.
+    assert extraer("Total Parte: - 1,000 53000 54,000 |", campos, [12])["cifras_total"] == []
+    recadv = "FACTURA N': 0012 - 00036026\n| | ¡Total o 55  166600.00\nHelp line"
+    assert extraer(recadv, t["cencosud_recadv"].campos, [12])["cantidad"] == 55.0
+    fac = "CANT. MERCADERIA: 1,055.00\nTOTAL 170,550.00"
+    assert extraer(fac, t["comprobante_propio"].campos_extra, [12])["cantidad"] == 1055.0
+
+
+def test_diferencia_de_cantidad_se_anota_sin_mandar_a_otros(tipos):
+    f = _fac("1_0001.pdf", "0012-00016380", carpeta="")
+    f.cantidad = 55.0
+    parte = _doc("1_0002.pdf", "cencosud_parte_recepcion", "0012-00016380", n_propio="15-5201-1", carpeta="")
+    parte.cifras_total = [50.0, 2.0]          # 50 unidades, 2 bultos
+    recadv = _doc("1_0003.pdf", "cencosud_recadv", "0012-00016380", n_propio="15-0701-2", carpeta="")
+    recadv.cantidad = 55.0
+    g = agrupar([f, parte, recadv], tipos, PISTAS).grupos[0]
+    assert not g.problemas
+    assert g.diferencias == ["-5,00 (cencosud_parte_recepcion)"]
+    assert any("la factura dice 55,00" in o and "5,00 menos" in o and "nota de crédito" in o
+               for o in g.observaciones)
+    # La factura puede contar unidades, kilos o bultos: si coincide con alguna columna, no hay diferencia.
+    for cifras in ([480.0, 55.0], [55.0, 2.0], [40.0, 15.0, 3.0]):
+        parte.cifras_total = cifras
+        assert not agrupar([f, parte], tipos, PISTAS).grupos[0].diferencias, cifras
+    # Dos partes (entrega en dos veces) se suman; el mismo parte escaneado dos veces cuenta una vez.
+    parte.cifras_total = [50.0, 2.0]
+    p2 = _doc("1_0004.pdf", "cencosud_parte_recepcion", "0012-00016380", n_propio="15-5201-9", carpeta="")
+    p2.cifras_total = [5.0, 1.0]
+    p3 = _doc("1_0005.pdf", "cencosud_parte_recepcion", "0012-00016380", n_propio="15-5201-9", carpeta="")
+    p3.cifras_total = [5.0, 1.0]
+    assert not agrupar([f, parte, p2, p3], tipos, PISTAS).grupos[0].diferencias
+    # Si un parte no tiene la cantidad legible, no se compara (mejor no avisar algo falso).
+    p2.cifras_total = []
+    assert not agrupar([f, parte, p2], tipos, PISTAS).grupos[0].diferencias
+
+
+def test_nota_de_credito_mayor_que_la_factura(tipos, tmp_path):
+    from clasificador.procesar import _ubicar_facturas_de_notas
+    f = _fac("1_0001.pdf", "0012-00046153", carpeta="")
+    f.importe = 1000.0
+    nc = _nota("1_0002.pdf", "0012-00009356", "0012-00046153")
+    nc.importe = 1200.0
+    g = agrupar([f, nc], tipos, PISTAS).grupos[0]
+    assert g.diferencias == ["NC mayor que la factura"] and not g.problemas
+    nc.importe = 300.0
+    assert not agrupar([f, nc], tipos, PISTAS).grupos[0].diferencias
+
+    # Factura en otra tanda, con otra NC ya hecha: la suma de las dos la supera.
+    otra = tmp_path / "Escaneo 2026-12-10"
+    otra.mkdir()
+    (otra / "indice.csv").write_text(
+        "numero;importe;motivo;ruta_salida\n0012-00046153;1.000,00;;2026-12-10/X/0012-00046153.pdf\n"
+        "NC 0012-00009300;800,00;Corrige la factura 0012-00046153, que está en la tanda «a» (b).;x.pdf\n",
+        encoding="utf-8-sig")
+    nc = _nota("2_0001.pdf", "0012-00009356", "0012-00046153")
+    nc.importe = 300.0
+    res = agrupar([nc], tipos, PISTAS)
+    _ubicar_facturas_de_notas(res, tmp_path, "Escaneo 2026-12-13")
+    g = res.grupos[0]
+    assert g.diferencias == ["NC mayor que la factura"]
+    assert any("0012-00009300, 0012-00009356 suman $ 1.100,00" in o for o in g.observaciones)
+
+
+def test_resumen_mensual_por_cliente(tmp_path):
+    from openpyxl import load_workbook
+    from clasificador.resumen import ARCHIVO, escribir
+    cab = "numero;fecha;importe;cliente;estado;documentos_asociados;diferencias;notas_en_el_pdf;ruta_salida\n"
+    a, b = tmp_path / "Escaneo 2026-12-11", tmp_path / "Escaneo 2026-12-12"
+    a.mkdir(), b.mkdir()
+    (a / "indice.csv").write_text(cab + (
+        "0012-00000001;2026-12-10;1.000,00;DELTA;OK;Parte 1;-5,00 (Parte);NC 0012-00000009 100,00;x.pdf\n"
+        "0012-00000002;2026-12-10;500,00;DELTA;PROBLEMA;;;;y.pdf\n"
+        "0012-00000003;2026-11-28;200,00;HOTEL SOL;OK;;;;z.pdf\n"), encoding="utf-8-sig")
+    (b / "indice.csv").write_text(cab + (
+        "0012-00000002;2026-12-10;500,00;DELTA;OK;Parte 2;;;w.pdf\n"           # la misma, reescaneada
+        "NC 0012-00000010;2026-12-12;50,00;HOTEL SOL;OK;;;;v.pdf\n"), encoding="utf-8-sig")
+    ruta = escribir(tmp_path)
+    assert ruta == tmp_path / ARCHIVO
+    wb = load_workbook(ruta)
+    assert wb.sheetnames == ["Por mes", "Diciembre 2026", "Noviembre 2026", "Detalle"]
+    dic = {r[0]: r for r in wb["Diciembre 2026"].iter_rows(min_row=4, values_only=True)}
+    delta = dic["DELTA"]
+    # facturas, importe, con docs, sin docs, problemas, diferencias, NC, importe NC, ND, importe ND, neto
+    assert delta[1:12] == (2, 1500.0, 2, 0, 0, 1, 1, 100.0, 0, 0.0, 1400.0)
+    assert "0012-00000001" in delta[12]
+    assert dic["HOTEL SOL"][7:9] == (1, 50.0) and dic["TOTAL"][1] == 2
+    assert wb["Detalle"].max_row == 5
+
+
+def _tanda(tipos, salida, nombre, entrada, paginas):
+    """Lo que hace procesar_lote, sin OCR: agrupar, unir con otras tandas, exportar e índice."""
+    from clasificador import agregados
+    from clasificador.exportar import exportar
+    from clasificador.procesar import _facturas_de_otras_tandas
+    from clasificador.reportar import escribir_indice, fila_grupo
+    res = agrupar(paginas, tipos, PISTAS)
+    agregados.unir_con_otras_tandas(res, salida, nombre, entrada, _facturas_de_otras_tandas(salida, nombre))
+    destino = salida / nombre
+    destino.mkdir(parents=True, exist_ok=True)
+    rutas = exportar(res, entrada, destino)
+    escribir_indice(res, rutas, destino)
+    agregados.registrar_dueña(salida, nombre, res, rutas,
+                              {g.numero: fila_grupo(g, rutas["grupos"].get(id(g)), destino) for g in res.grupos})
+    return res
+
+
+def test_factura_escaneada_dos_veces_va_al_mismo_pdf(tipos, tmp_path):
+    import csv
+    from clasificador.agregados import aportes_vigentes
+    ea, eb, salida = tmp_path / "A", tmp_path / "B", tmp_path / "Salida"
+    for e, nombres in ((ea, ["1_0001.pdf"]), (eb, ["2_0001.pdf", "2_0002.pdf", "2_0003.pdf"])):
+        e.mkdir()
+        for n in nombres:
+            _pdf(e / n, n)
+    fac = lambda a, copia: Pagina(archivo=a, pagina=0, hash=a, tipo="comprobante_propio", propio=True, tipo_cmp=1,
+                                  numero="0012-00050101", copia=copia, tipo_nombre="Factura A",
+                                  fecha="2026-12-10", cliente="DELTA")
+    pdf_a = salida / "Escaneo 2026-12-11" / "2026-12-10" / "DELTA" / "0012-00050101.pdf"
+
+    def hojas():
+        with pymupdf.open(pdf_a) as d:
+            return [p.get_text().strip() for p in d]
+
+    _tanda(tipos, salida, "Escaneo 2026-12-11", ea, [fac("1_0001.pdf", "ORIGINAL")])
+    assert hojas() == ["1_0001.pdf"]
+
+    # Otro día: la misma factura (ORIGINAL otra vez y el DUPLICADO) con el parte que llegó después.
+    paginas_b = [fac("2_0001.pdf", "ORIGINAL"), fac("2_0002.pdf", "DUPLICADO"),
+                 _doc("2_0003.pdf", "cencosud_parte_recepcion", "0012-00050101", n_propio="15-5201-7", carpeta="")]
+    res = _tanda(tipos, salida, "Escaneo 2026-12-13", eb, paginas_b)
+    g = res.grupos[0]
+    assert g.agregado_a == ("Escaneo 2026-12-11", "2026-12-10/DELTA/0012-00050101.pdf")
+    assert hojas() == ["1_0001.pdf", "2_0002.pdf", "2_0003.pdf"]  # el ORIGINAL repetido no se agrega
+    assert not (salida / "Escaneo 2026-12-13" / "2026-12-10").exists()
+    with open(salida / "Escaneo 2026-12-13" / "indice.csv", encoding="utf-8-sig") as fh:
+        fila_b = next(csv.DictReader(fh, delimiter=";"))
+    assert fila_b["ruta_salida"].startswith("..") and "Ya se había escaneado" in fila_b["motivo"]
+    with open(salida / "Escaneo 2026-12-11" / "indice.csv", encoding="utf-8-sig") as fh:
+        fila_a = next(csv.DictReader(fh, delimiter=";"))
+    assert "15-5201-7 (tanda Escaneo 2026-12-13)" in fila_a["documentos_asociados"]
+    assert "Se le agregaron 2 hojas" in fila_a["motivo"]
+
+    # Rehacer cualquiera de las dos da lo mismo.
+    _tanda(tipos, salida, "Escaneo 2026-12-13", eb, paginas_b)
+    _tanda(tipos, salida, "Escaneo 2026-12-11", ea, [fac("1_0001.pdf", "ORIGINAL")])
+    assert hojas() == ["1_0001.pdf", "2_0002.pdf", "2_0003.pdf"]
+    man = {"agregados": {"0012-00050101": "Escaneo 2026-12-11"}}
+    assert aportes_vigentes(man, salida, "Escaneo 2026-12-13")
+
+    # Si en la tanda dueña la factura pasa a tener problemas, la otra tanda queda vieja (se rehace sola).
+    sin_numero = Pagina(archivo="1_0001.pdf", pagina=0, hash="x", tipo="comprobante_propio", propio=True,
+                        tipo_cmp=1, tipo_nombre="Factura A")
+    _tanda(tipos, salida, "Escaneo 2026-12-11", ea, [sin_numero])
+    assert not aportes_vigentes(man, salida, "Escaneo 2026-12-13")

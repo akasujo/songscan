@@ -9,6 +9,8 @@
     python -m clasificador nuevo-documento <carpeta>         (asistente para sumar un documento de un cliente)
     python -m clasificador guardar-muestra <carpeta>         (guarda escaneos reales con su resultado correcto)
     python -m clasificador probar-muestras                   (controla que las muestras sigan dando lo mismo)
+    python -m clasificador resumen-mensual [--salida D:/Salida]  (Excel por mes y cliente; también se arma
+        solo después de procesar)
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from pathlib import Path
 from .config import cargar_config
 from .escaneo import listar
 from .lotes import Candado, YaEnProceso, lotes_por_dia
-from .procesar import MANIFIESTO, _escribir_json, _leer_json, facturas_aparecidas, procesar_lote
+from .procesar import MANIFIESTO, _escribir_json, _leer_json, hay_que_rehacer, procesar_lote
 
 
 def verificar(cfg) -> int:
@@ -79,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     gm.add_argument("--nombre", default="", help="Nombre de la muestra (por defecto, el de la carpeta)")
     gm.add_argument("--sin-preguntas", action="store_true")
     sub.add_parser("probar-muestras", help="Vuelve a procesar todas las muestras y muestra qué cambió")
+    rm = sub.add_parser("resumen-mensual", help="Arma el Excel con el resumen por mes y cliente")
+    rm.add_argument("--salida", type=Path, help="Carpeta de salida (por defecto, la de config.yaml)")
     args = ap.parse_args(argv)
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -99,6 +103,9 @@ def main(argv: list[str] | None = None) -> int:
         from .muestras import probar_muestras
         return 0 if probar_muestras(cfg) else 1
 
+    if args.comando == "resumen-mensual":
+        return _resumen(args.salida or cfg.carpeta_salida)
+
     salida = args.salida or cfg.carpeta_salida
     madre = args.madre or (None if args.entrada else cfg.carpeta_madre)
     if salida is None or (madre is None and args.entrada is None):
@@ -115,6 +122,21 @@ def main(argv: list[str] | None = None) -> int:
     except YaEnProceso as e:
         print(f"AVISO: {e}")
         return 0
+
+
+def _resumen(salida: Path | None) -> int:
+    from .resumen import escribir
+    if salida is None:
+        print("Falta la carpeta de salida (--salida o carpeta_salida en config.yaml)", file=sys.stderr)
+        return 1
+    try:
+        ruta = escribir(salida)
+    except Exception as e:  # el resumen nunca frena el procesamiento
+        print(f"AVISO: no se pudo armar el resumen mensual: {e}", file=sys.stderr)
+        return 1
+    if ruta:
+        print(f"Resumen mensual por cliente: {ruta}")
+    return 0
 
 
 def _procesar(args, cfg, madre: Path | None, salida: Path) -> int:
@@ -146,13 +168,14 @@ def _procesar(args, cfg, madre: Path | None, salida: Path) -> int:
     # después en esta misma corrida: se rehace su tanda (procesar_lote no hace nada si no hace falta).
     for nombre, kw in trabajos:
         man = _leer_json(salida / nombre / MANIFIESTO)
-        if man.get("notas_sin_factura") and facturas_aparecidas(man, salida, nombre):
-            print(f"== Lote: {nombre} (llegó la factura de una nota)")
+        if man and hay_que_rehacer(man, salida, nombre):
+            print(f"== Lote: {nombre} (cambió algo en otra tanda que la afecta)")
             try:
                 procesar_lote(salida=salida, cfg=cfg, espera_min=espera, memo=memo, **kw)
             except Exception as e:
                 errores += 1
                 print(f"ERROR en el lote {nombre}: {e}", file=sys.stderr)
+    _resumen(salida)
     # olvidar los archivos que ya no existen, para que el memo no crezca para siempre
     memo = {k: v for k, v in memo.items() if Path(k).exists()}
     _escribir_json(ruta_memo, memo)

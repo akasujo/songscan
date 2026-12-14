@@ -35,6 +35,10 @@ campos_extra:
     regex: 'ENTREGAR\s*EN\s*:?\s*([A-Z0-9 .ÁÉÍÓÚÑ]+?)\s{1,}(?:DESCUENTO|\||$)'
   razon_social:
     regex: 'RAZON\s*SOCIAL\s*:?\s*\(?\s*\w*\s*\)?\s*([A-ZÁÉÍÓÚÑ0-9 .&]+)'
+  # Total de mercadería (para comparar con lo que recibió el cliente): "CANT. MERCADERIA: 55.00"
+  cantidad:
+    regex: 'CANT\.?\s*MERCADER[IÍ1l]A\s*:?\s*([\d.,]+\d)'
+    formato: importe
   # Factura que corrige una nota de crédito o débito: "Factura: FAC A0001200046153"
   factura_ref:
     regex: 'Factura\s*:?\s*FAC\s*[A-Z]?\s*(\d{12,14})'

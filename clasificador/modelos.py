@@ -57,6 +57,9 @@ class Pagina:
     sucursal: Optional[str] = None
     hoja: Optional[str] = None
     fecha_doc: Optional[str] = None
+    cantidad: Optional[float] = None     # total de mercadería (factura: "CANT. MERCADERIA"; RECADV: "Total")
+    cifras_total: list[float] = field(default_factory=list)  # parte: "Total Parte" unidades / kilos / bultos
+    a_mano: bool = False                 # una persona corrigió o confirmó a qué factura va (ver correcciones.py)
 
     rotacion: int = 0                    # grados en sentido horario para dejarla derecha
     metodo: str = ""                     # QR / QR con limpieza / OCR
@@ -107,6 +110,8 @@ class Grupo:
     observaciones: list[str] = field(default_factory=list)
     tango: Optional[object] = None  # FacturaTango, si figura en la cuenta corriente de Tango
     sin_factura: bool = False       # nota cuya factura no está en este lote ni en las tandas anteriores
+    diferencias: list[str] = field(default_factory=list)  # para la columna "diferencias" del índice
+    agregado_a: Optional[tuple] = None  # (tanda, ruta): ya estaba en otra tanda y lo nuevo se agregó a ese PDF
 
     @property
     def factura(self) -> Pagina:

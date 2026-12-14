@@ -205,8 +205,100 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
                     res.observaciones.append(
                         f"El documento {PurePosixPath(q.archivo).name} estaba en la carpeta \"{q.carpeta}\" "
                         f"y su factura {g.numero} en \"{carpetas[0]}\".")
+    for g in res.grupos:
+        comparar_cantidades(g)
+        comparar_notas(g)
     ordenar_grupos(res)
     return res
+
+
+def numero_ar(v: float) -> str:
+    """1234.5 -> "1.234,50" (como se escribe acá)."""
+    return f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _lecturas(d: Documento) -> dict[str, float] | None:
+    """Las cantidades que puede estar contando un documento. El total del parte trae unidades, kilos y
+    bultos (sin las columnas vacías) y la factura, según el producto, cuenta unidades, kilos o bultos:
+    se prueban todas. None si el documento no trae cantidad legible."""
+    for q in d.paginas:
+        c = q.cifras_total
+        if c:
+            return {"todas": sum(c), "sin_ultima": sum(c[:-1]) or c[0], "primera": c[0], "ultima": c[-1]}
+    for q in d.paginas:
+        if q.cantidad is not None:
+            return dict.fromkeys(("todas", "sin_ultima", "primera", "ultima"), q.cantidad)
+    return None
+
+
+def comparar_cantidades(g: Grupo) -> None:
+    """Compara la cantidad de mercadería de la factura con lo que dicen los documentos del cliente
+    (parte de recepción, RECADV...). Si no coincide, lo anota para que una persona revise si corresponde
+    una nota de crédito. Nunca manda a Otros por esto.
+
+    Se compara con cada tipo de documento por separado (el parte y el RECADV de una misma entrega dicen
+    lo mismo: sumarlos duplicaría). Si un documento de ese tipo no tiene la cantidad legible, ese tipo no
+    se compara: mejor no avisar que avisar algo falso."""
+    total = next((p.cantidad for p in g.copias if p.cantidad is not None), None)
+    if total is None or g.es_nota:
+        return
+    por_tipo: dict[str, dict[str, dict | None]] = {}
+    nombres: dict[str, str] = {}
+    for i, d in enumerate(g.documentos):
+        p = d.principal
+        if p.propio or not p.documento_de_recepcion:
+            continue
+        clave = p.numero_propio or f"#{i}"  # el mismo parte escaneado dos veces cuenta una vez
+        docs = por_tipo.setdefault(p.tipo, {})
+        if docs.get(clave) is None:
+            docs[clave] = _lecturas(d)
+        nombres[p.tipo] = p.tipo_nombre
+    for tipo, docs in por_tipo.items():
+        if any(v is None for v in docs.values()):
+            continue  # no trae cantidad, o alguno no se pudo leer: no se puede saber la suma
+        sumas = {regla: sum(v[regla] for v in docs.values()) for regla in next(iter(docs.values()))}
+        if any(abs(v - total) < 0.01 for v in sumas.values()):
+            continue
+        # La diferencia se calcula sin los bultos (unidades + kilos); el texto muestra lo que dice el total.
+        recibido = sumas["sin_ultima"]
+        cifras = [q.cifras_total for d in g.documentos if d.principal.tipo == tipo for q in d.paginas
+                  if q.cifras_total]
+        dice = numero_ar(recibido) + (f" (total: {' · '.join(numero_ar(c) for c in cifras[0])})"
+                                      if len(cifras) == 1 and len(cifras[0]) > 1 else "")
+        cuantos = f"los {len(docs)} documentos ({nombres[tipo]}) suman" if len(docs) > 1 else f"{nombres[tipo]} dice"
+        falta = total - recibido
+        g.observaciones.append(
+            f"Diferencia de cantidad: la factura dice {numero_ar(total)} y {cuantos} {dice} "
+            f"({numero_ar(abs(falta))} {'menos' if falta > 0 else 'más'}). Revisar si corresponde nota de crédito.")
+        g.diferencias.append(f"{'-' if falta > 0 else '+'}{numero_ar(abs(falta))} ({nombres[tipo]})")
+
+
+def comparar_notas(g: Grupo) -> None:
+    """Avisa si las notas de crédito de la factura (en el mismo lote) suman más que la factura."""
+    if g.es_nota or g.factura.importe is None:
+        return
+    notas = {}
+    for d in g.documentos:
+        p = d.principal
+        if p.propio and p.tipo_cmp in TIPOS_NC and p.importe is not None:
+            notas[p.numero or p.clave] = p.importe
+    aviso = aviso_notas(notas, g.factura.importe)
+    if aviso:
+        g.observaciones.append(aviso)
+        g.diferencias.append("NC mayor que la factura")
+
+
+def aviso_notas(notas: dict[str, float], importe_factura: float) -> str | None:
+    """Texto del aviso si las notas de crédito ({número: importe}) superan a la factura."""
+    suma = sum(notas.values())
+    if not notas or suma <= importe_factura + 0.5:
+        return None
+    if len(notas) == 1:
+        nro = next(iter(notas))
+        return (f"La nota de crédito {nro} es de $ {numero_ar(suma)}, más que la factura "
+                f"($ {numero_ar(importe_factura)}). Revisar.")
+    return (f"Las notas de crédito {', '.join(sorted(notas))} suman $ {numero_ar(suma)}, más que la factura "
+            f"($ {numero_ar(importe_factura)}). Revisar.")
 
 
 def ordenar_grupos(res: Resultado) -> None:

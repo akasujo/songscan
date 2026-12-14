@@ -209,6 +209,27 @@ def normalizar_importe(txt: str) -> Optional[float]:
         return None
 
 
+def normalizar_cantidad_coma(txt: str) -> Optional[float]:
+    """Cantidades con coma decimal, como las del parte de recepción de Cencosud: "35,000" -> 35.0,
+    "1.234,500" -> 1234.5. Sin coma no se sabe dónde van los decimales (el OCR la pierde a veces)."""
+    t = txt.strip().strip(".")
+    if "," not in t:
+        return None
+    try:
+        return float(t.replace(".", "").replace(",", "."))
+    except ValueError:
+        return None
+
+
+def cifras(txt: str) -> list[float]:
+    """Todas las cantidades de una fila de totales ("480,000  2,000" -> [480.0, 2.0]). Si alguna no tiene
+    la forma esperada (el OCR perdió la coma o pegó dos cifras), no se devuelve nada."""
+    tokens = re.findall(r"\d[\d.,]*", txt)
+    if not tokens or not all(re.fullmatch(r"\d{1,3}(?:\.\d{3})*,\d{3}", t) for t in tokens):
+        return []
+    return [normalizar_cantidad_coma(t) for t in tokens]
+
+
 def digitos_ok(campo: Campo, crudo: Optional[str]) -> bool:
     if not crudo:
         return False
@@ -232,6 +253,10 @@ def extraer(texto: str, campos: list[Campo], puntos_de_venta: list[int]) -> dict
             out[c.nombre] = normalizar_fecha(m, c.formato)
         elif c.formato == "importe":
             out[c.nombre] = normalizar_importe(crudo)
+        elif c.formato == "cantidad_coma":
+            out[c.nombre] = normalizar_cantidad_coma(crudo)
+        elif c.formato == "cifras":
+            out[c.nombre] = cifras(crudo)
         elif m.lastindex and m.lastindex > 1:
             out[c.nombre] = " - ".join(g.strip() for g in m.groups() if g)
         else:

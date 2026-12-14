@@ -30,13 +30,13 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import customtkinter as ctk
 
-from . import tango
+from . import resumen, tango
 from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
 from .escaneo import listar
 from .lotes import Candado, YaEnProceso, dia_de_escaneo, nombre_lote_dia
 from .catalogo import firmas_catalogo
-from .procesar import MANIFIESTO, VERSION_SALIDA, catalogo_vigente, facturas_aparecidas, procesar_lote
+from .procesar import MANIFIESTO, VERSION_SALIDA, catalogo_vigente, hay_que_rehacer, procesar_lote
 
 try:  # arrastrar y soltar archivos desde el Explorador
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -61,6 +61,7 @@ AMARILLO, AMARILLO_CLARO = "#b26a00", "#fff4d6"
 ROJO, ROJO_CLARO = "#c62828", "#fdecea"
 AZUL, AZUL_CLARO = "#1565c0", "#e3f2fd"
 GRIS, GRIS_CLARO, FONDO = "#5f6368", "#eceff1", "#f5f7f6"
+VIOLETA, VIOLETA_CLARO = "#6a1b9a", "#f3e5f5"
 
 # estado de una tanda -> (texto de la etiqueta, color de texto, color de fondo)
 ESTADOS = {
@@ -81,7 +82,7 @@ COLUMNAS = (  # (columna de indice.csv, título, ancho)
     ("fecha", "Fecha", 90), ("importe", "Importe", 110), ("documentos_asociados", "Documentos", 300),
     ("tango", "Tango", 200), ("motivo", "Problema / observación", 380),
 )
-FILTROS = ("Todas", "Con documentos", "Sin documentos", "Con problemas")
+FILTROS = ("Todas", "Con documentos", "Sin documentos", "Con problemas", "Con diferencias")
 
 
 @dataclass
@@ -262,6 +263,8 @@ class App(*Base):
                      font=(FUENTE, 20, "bold")).pack(side="left", padx=18)
         ctk.CTkButton(cab, text="⚙  Carpetas", width=110, fg_color="transparent", border_width=1,
                       border_color="#a5d6a7", hover_color=VERDE, command=self._configurar).pack(side="right", padx=14)
+        ctk.CTkButton(cab, text="📊  Resumen mensual", width=150, fg_color="transparent", border_width=1,
+                      border_color="#a5d6a7", hover_color=VERDE, command=self._resumen_mensual).pack(side="right")
         self.sw_auto = ctk.CTkSwitch(cab, text="Procesar automáticamente", variable=self.auto,
                                      text_color="white", font=(FUENTE, 12), progress_color="#66bb6a",
                                      command=self._cambio_auto)
@@ -377,7 +380,8 @@ class App(*Base):
                 ("Todas", "Facturas", "#333333", "#f1f3f4"),
                 ("Con documentos", "Con documentos", VERDE, VERDE_CLARO),
                 ("Sin documentos", "Sin documentos", AMARILLO, AMARILLO_CLARO),
-                ("Con problemas", "Con problemas", ROJO, ROJO_CLARO))):
+                ("Con problemas", "Con problemas", ROJO, ROJO_CLARO),
+                ("Con diferencias", "Diferencias (¿NC?)", VIOLETA, VIOLETA_CLARO))):
             tarjetas.grid_columnconfigure(i, weight=1)
             t = ctk.CTkFrame(tarjetas, fg_color=fondo, corner_radius=12, border_width=2, border_color=fondo)
             t.grid(row=0, column=i, sticky="ew", padx=6)
@@ -426,6 +430,7 @@ class App(*Base):
         self.tabla.tag_configure("Sin documentos", background=AMARILLO_CLARO)
         self.tabla.tag_configure("Con documentos", background="white")
         self.tabla.tag_configure("Nota sola", background=AZUL_CLARO)
+        self.tabla.tag_configure("Con diferencias", background=VIOLETA_CLARO)
         sy = ctk.CTkScrollbar(marco, command=self.tabla.yview)
         sx = ctk.CTkScrollbar(marco, orientation="horizontal", command=self.tabla.xview)
         self.tabla.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
@@ -519,7 +524,7 @@ class App(*Base):
         datos = cache[man][1]
         return (datos.get("version_salida") == VERSION_SALIDA
                 and catalogo_vigente(datos, firmas_catalogo(self.cfg.catalogo))
-                and not facturas_aparecidas(datos, self.salida, man.parent.name))
+                and not hay_que_rehacer(datos, self.salida, man.parent.name))
 
     def _estado_nuevo(self, t: Tanda, ahora: float) -> None:
         if ahora - t.ultimo_cambio < ESPERA:
@@ -569,6 +574,11 @@ class App(*Base):
                                                             if e.rel in nombres]}
                 res, _ = procesar_lote(ruta, self.salida, self.cfg, forzar=forzar, aviso=aviso,
                                        progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))), **extra)
+                if res:
+                    try:  # el resumen mensual queda siempre al día (nunca frena el procesamiento)
+                        resumen.escribir(self.salida)
+                    except Exception as e:
+                        aviso(f"No se pudo actualizar el resumen mensual: {e}")
             m.put(("fin", (nombre, "ok" if res else "nada", "")))
         except YaEnProceso as e:
             m.put(("fin", (nombre, "ocupado", str(e))))
@@ -712,6 +722,7 @@ class App(*Base):
         for f in t.filas:
             cuenta["Todas"] += 1
             cuenta[_clase(f)] = cuenta.get(_clase(f), 0) + 1
+            cuenta["Con diferencias"] += bool(f.get("diferencias"))
         self.lbl_total.configure(text="Comprobantes" if any(_es_nota(f) for f in t.filas) else "Facturas")
         for filtro, (_, lbl, _, _) in self.num.items():
             lbl.configure(text=str(cuenta[filtro]))
@@ -766,11 +777,13 @@ class App(*Base):
             principal = _importe_num(f.get(col, "")) if col == "importe" else f.get(col, "").lower()
             return principal, f.get("fecha", ""), f.get("cliente", "").lower(), f.get("numero", "")
         self.filas_vista = [f for f in sorted(t.filas, key=clave, reverse=inv)
-                            if (filtro == "Todas" or _clase(f) == filtro)
+                            if (filtro == "Todas" or _clase(f) == filtro
+                                or (filtro == "Con diferencias" and f.get("diferencias")))
                             and (not texto or texto in " ".join(f.values()).lower())]
         for i, f in enumerate(self.filas_vista):
             self.tabla.insert("", "end", iid=str(i), values=[f.get(c, "") for c, _, _ in COLUMNAS],
-                              tags=(_clase(f),))
+                              tags=("Con diferencias" if f.get("diferencias") and _clase(f) != "Con problemas"
+                                    else _clase(f),))
         self.lbl_filtro.configure(text=f"{len(self.filas_vista)} de {len(t.filas)}" if t.filas else "")
         if not t.filas:
             self.lbl_detalle.configure(text={"procesando": "Procesando… el resultado aparece acá al terminar.",
@@ -795,6 +808,8 @@ class App(*Base):
         texto += f"\nDocumentos: {f.get('documentos_asociados') or 'ninguno'}"
         if f.get("tango"):
             texto += f"\nTango: {f['tango']}"
+        if f.get("diferencias"):
+            texto += f"\nDiferencias para revisar: {f['diferencias']}"
         if f.get("motivo"):
             texto += f"\n{'⚠ Problema' if _clase(f) == 'Con problemas' else 'Observación'}: {f['motivo']}"
         self.lbl_detalle.configure(text=texto, text_color=ROJO if _clase(f) == "Con problemas" else "#333")
@@ -828,6 +843,19 @@ class App(*Base):
             self._encolar(self.seleccion, forzar=True)
             self._dibujar_tandas()
             self._arrancar()
+
+    def _resumen_mensual(self) -> None:
+        """Rearma el Excel del resumen por mes y cliente y lo abre."""
+        try:
+            ruta = resumen.escribir(self.salida)
+        except Exception as e:
+            messagebox.showerror(TITULO, f"No se pudo armar el resumen mensual:\n{e}")
+            return
+        if ruta is None:
+            messagebox.showinfo(TITULO, "Todavía no hay tandas procesadas.")
+            return
+        self._estado(f"📊  Resumen mensual por cliente: {ruta}")
+        _abrir(ruta)
 
     # ================= buscador general =================
     def _armar_busqueda(self) -> None:
