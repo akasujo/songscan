@@ -26,6 +26,6 @@ echo === Verificando ===
 ".venv\Scripts\python.exe" -m clasificador verificar
 echo.
 echo Creando el acceso directo "Clasificador de comprobantes" en el escritorio...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Clasificador de comprobantes.lnk'); $s.TargetPath='%~dp0.venv\Scripts\pythonw.exe'; $s.Arguments='-m clasificador.app'; $s.WorkingDirectory='%~dp0'; $s.Description='Clasificador de comprobantes escaneados'; $s.Save()"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Clasificador de comprobantes.lnk'); $s.TargetPath='%~dp0.venv\Scripts\pythonw.exe'; $s.Arguments='-m clasificador.app'; $s.WorkingDirectory='%~dp0'; $s.Description='Clasificador de comprobantes escaneados'; $i='%~dp0icono.ico'; if (-not (Test-Path $i)) { $i='%~dp0clasificador\icono.ico' }; $s.IconLocation=$i; $s.Save()"
 echo.
 pause

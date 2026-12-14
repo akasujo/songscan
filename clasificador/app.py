@@ -41,6 +41,12 @@ except Exception:  # sin la librería la ventana anda igual, con el botón
     TkinterDnD = None
 
 PREFERENCIAS = RAIZ / "preferencias.json"
+
+
+def icono() -> Path:
+    """El ícono propio (icono.ico en la carpeta del programa) o, si no hay, el que viene incluido."""
+    propio = RAIZ / "icono.ico"
+    return propio if propio.exists() else Path(__file__).with_name("icono.ico")
 LEEME = "LEEME - Problemas de cada factura.txt"
 TITULO = "Clasificador de comprobantes"
 ESPERA = 15          # segundos sin cambios antes de procesar (el escáner puede estar guardando)
@@ -190,6 +196,8 @@ class App(*Base):
                 pass
 
         self.title(TITULO)
+        if icono().exists():  # customtkinter pone su ícono un rato después de abrir: se reemplaza luego
+            self.after(300, lambda: self.iconbitmap(str(icono())))
         self.geometry("1360x820")
         self.minsize(1100, 640)
         self._estilo_tabla()
@@ -1133,7 +1141,7 @@ class App(*Base):
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{acceso}');"
               f"$s.TargetPath='{pythonw}';$s.Arguments='-m clasificador.app';"
-              f"$s.WorkingDirectory='{RAIZ}';$s.Save()")
+              f"$s.WorkingDirectory='{RAIZ}';$s.IconLocation='{icono()}';$s.Save()")
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=0x08000000, check=False)
 
     # ================= utilidades =================
@@ -1160,6 +1168,11 @@ class App(*Base):
 def main() -> None:
     if sys.stdout is None:  # con pythonw no hay consola
         sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    try:  # que la barra de tareas muestre el ícono del clasificador y no el de Python
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Song.ClasificadorComprobantes")
+    except Exception:
+        pass
     ctk.set_appearance_mode("light")
     ctk.set_default_color_theme("green")
     App().mainloop()

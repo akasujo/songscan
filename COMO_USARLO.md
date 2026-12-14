@@ -55,6 +55,13 @@ Se puede correr las veces que haga falta: lo que ya se procesó no se repite. **
 nunca se tocan.** Si se agregan escaneos a un lote, el lote se rehace solo. Para rehacer uno que no
 cambió, en una consola escribir `procesar.bat --forzar`.
 
+## Cambiar el ícono
+
+Arrastrar cualquier imagen (PNG, JPG o ICO, por ejemplo el logo de la empresa) **encima de
+`cambiar_icono.bat`**. Se guarda como `icono.ico` en la carpeta del programa y se actualiza el acceso
+directo del escritorio. La ventana lo toma la próxima vez que se abra. Para volver al ícono original,
+borrar `icono.ico` de la carpeta del programa.
+
 ## Cuenta corriente de Tango (opcional, solo lectura)
 
 El programa **nunca escribe en Tango**: solo lee el Excel que exporta Tango.
