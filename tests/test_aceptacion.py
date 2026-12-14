@@ -74,8 +74,9 @@ def test_facturas_con_problemas(corrida):
         assert con_nota == {"0012-00031404", "0012-00035190", "0012-00036023", "0012-00037685", "0012-00022245"}
         assert problemas == con_nota | {"0012-00036809"}
         assert not res.sin_asignar
-        assert sorted(p.name for p in (destino / "Sin documentos").iterdir()) == [
-            "0012-00019772.pdf", "0012-00026983.pdf", "0012-00045118.pdf"]
+        sin_docs = sorted(g.numero for g in res.grupos if not g.tiene_problemas and not g.documentos)
+        assert sin_docs == ["0012-00019772", "0012-00026983", "0012-00045118"]
+        assert sorted(p.stem for p in (destino / "Otros").glob("0012-*.pdf")) == sorted(problemas)
         leeme = (destino / "Otros" / "LEEME - Problemas de cada factura.txt").read_text(encoding="utf-8")
         assert "0012-00034787" in leeme  # observación: estaba en "Sin parte" pero tiene su parte
     else:
@@ -88,11 +89,18 @@ def test_salida_y_pdf(corrida):
     facturas = {f["factura"] for f in esperado if f["factura"]}
     pdfs = {p.stem for p in destino.rglob("0012-*.pdf")}
     assert pdfs == facturas
-    # Cada PDF tiene todas las páginas de su grupo.
+    # Cada PDF tiene todas las páginas de su grupo, y las facturas sin problemas van a Día / Cliente.
     for g in res.grupos:
         ruta = next(destino.rglob(f"{g.numero}.pdf"))
         n = len(g.copias) + sum(len(d.paginas) for d in g.documentos)
         assert pymupdf.open(ruta).page_count == n
+        rel = ruta.relative_to(destino).parts
+        if g.tiene_problemas:
+            assert rel[0] == "Otros"
+        else:
+            assert len(rel) == 3 and rel[0] == (g.factura.fecha or "Sin fecha")
+    fechas = [g.factura.fecha or "9999" for g in res.grupos]
+    assert fechas == sorted(fechas)  # el índice sale ordenado por día
     assert (destino / "indice.csv").exists() and (destino / "log.txt").exists()
 
 

@@ -8,9 +8,26 @@ import pymupdf
 from .agrupar import Resultado
 from .modelos import Documento, Grupo, Pagina
 
-CON = "Con documentos"
-SIN = "Sin documentos"
 OTROS = "Otros"
+SIN_FECHA = "Sin fecha"
+SIN_CLIENTE = "Sin cliente"
+_PROHIBIDOS = '<>:"/\\|?*'
+
+
+def nombre_carpeta(texto: str) -> str:
+    """Nombre válido de carpeta en Windows: sin caracteres prohibidos ni punto o espacio al final
+    (Windows los borra solo, y la ruta dejaría de coincidir: "CENCOSUD S.A." -> "CENCOSUD S.A")."""
+    limpio = "".join(c for c in texto if c not in _PROHIBIDOS and ord(c) >= 32)
+    return " ".join(limpio.split()).rstrip(". ")
+
+
+def carpeta_grupo(g: Grupo) -> Path:
+    """Facturas sin problemas: Día / Cliente. Las que hay que revisar: Otros."""
+    if g.tiene_problemas:
+        return Path(OTROS)
+    f = g.factura
+    cliente = nombre_carpeta(f.cliente or "") or (f"CUIT {f.cuit_receptor}" if f.cuit_receptor else SIN_CLIENTE)
+    return Path(f.fecha or SIN_FECHA) / cliente
 
 
 def nombre_libre(carpeta: Path, base: str, ext: str = ".pdf", usados: set[str] | None = None) -> Path:
@@ -60,7 +77,7 @@ def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
     rutas_grupo: dict[int, Path] = {}
     rutas_doc: dict[int, Path] = {}
     for g in res.grupos:
-        carpeta = salida / (OTROS if g.tiene_problemas else CON if g.documentos else SIN)
+        carpeta = salida / carpeta_grupo(g)
         destino = nombre_libre(carpeta, g.numero, usados=usados)
         combinar(paginas_de_grupo(g), lote, destino)
         rutas_grupo[id(g)] = destino

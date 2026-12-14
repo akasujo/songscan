@@ -1,35 +1,90 @@
-"""Ventana del clasificador: elegir tandas de escaneo, procesarlas y revisar el resultado.
+"""Ventana del clasificador.
+
+- Se arrastran los PDF (o una carpeta) a la ventana, o se eligen con un botón: se COPIAN a una
+  tanda dentro de la carpeta de escaneos. Los archivos originales nunca se tocan.
+- La ventana vigila la carpeta de escaneos y procesa sola lo nuevo (también lo que guarda el
+  escáner directamente ahí), cuando los archivos dejan de cambiar.
+- Muestra el resultado de cada tanda: tarjetas con los totales y la lista de facturas;
+  doble clic abre el PDF.
 
 Se abre con  pythonw -m clasificador.app  (o con el acceso directo del escritorio).
-Usa el mismo procesamiento que la línea de comandos: nunca toca los escaneos originales.
 """
 from __future__ import annotations
 
 import csv
+import filecmp
 import json
 import os
 import queue
+import re
 import shutil
+import subprocess
 import sys
 import threading
+import time
 import traceback
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 
-import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+import customtkinter as ctk
 
 from .config import RAIZ, cargar_config
-from .procesar import MANIFIESTO, procesar_lote
+from .exportar import nombre_libre
+from .procesar import MANIFIESTO, VERSION_SALIDA, procesar_lote
+
+try:  # arrastrar y soltar archivos desde el Explorador
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+except Exception:  # sin la librería la ventana anda igual, con el botón
+    TkinterDnD = None
 
 PREFERENCIAS = RAIZ / "preferencias.json"
 LEEME = "LEEME - Problemas de cada factura.txt"
 TITULO = "Clasificador de comprobantes"
+ESPERA = 15          # segundos sin cambios antes de procesar (el escáner puede estar guardando)
+INTERVALO_MS = 5000  # cada cuánto se revisa la carpeta de escaneos
+FUENTE = "Segoe UI"
+
+VERDE, VERDE_OSC, VERDE_CLARO = "#2e7d32", "#1b5e20", "#e8f5e9"
+AMARILLO, AMARILLO_CLARO = "#b26a00", "#fff4d6"
+ROJO, ROJO_CLARO = "#c62828", "#fdecea"
+AZUL, AZUL_CLARO = "#1565c0", "#e3f2fd"
+GRIS, GRIS_CLARO, FONDO = "#5f6368", "#eceff1", "#f5f7f6"
+
+# estado de una tanda -> (texto de la etiqueta, color de texto, color de fondo)
+ESTADOS = {
+    "vacia": ("Sin PDF", GRIS, GRIS_CLARO),
+    "esperando": ("Recibiendo archivos…", AZUL, AZUL_CLARO),
+    "pendiente": ("Sin procesar", AMARILLO, AMARILLO_CLARO),
+    "en_cola": ("En espera", AZUL, AZUL_CLARO),
+    "procesando": ("Procesando…", "#ffffff", AZUL),
+    "lista": ("Lista", VERDE, VERDE_CLARO),
+    "problemas": ("Lista · revisar", ROJO, ROJO_CLARO),
+    "sin_nuevos": ("Archivos repetidos", GRIS, GRIS_CLARO),
+    "error": ("Error", "#ffffff", ROJO),
+}
 
 COLUMNAS = (  # (columna de indice.csv, título, ancho)
-    ("numero", "Factura", 120), ("cliente", "Cliente", 150), ("sucursal", "Sucursal", 150),
-    ("fecha", "Fecha", 85), ("importe", "Importe", 100), ("documentos_asociados", "Documentos", 260),
-    ("estado", "Estado", 75), ("motivo", "Motivo / observación", 340),
+    ("numero", "Factura", 125), ("cliente", "Cliente", 140), ("sucursal", "Sucursal", 160),
+    ("fecha", "Fecha", 90), ("importe", "Importe", 110), ("documentos_asociados", "Documentos", 300),
+    ("motivo", "Problema / observación", 380),
 )
+FILTROS = ("Todas", "Con documentos", "Sin documentos", "Con problemas")
+
+
+@dataclass
+class Tanda:
+    nombre: str
+    ruta: Path
+    n_pdf: int = 0
+    firma: tuple = ()
+    ultimo_cambio: float = 0.0
+    intentada: tuple | None = None   # firma de la última vez que se procesó desde esta ventana
+    estado: str = "pendiente"
+    progreso: tuple[int, int] = (0, 0)
+    mensaje: str = ""
+    filas: list[dict] = field(default_factory=list)
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -37,6 +92,31 @@ def _leer_json(ruta: Path) -> dict:
         return json.loads(ruta.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def _leer_indice(destino: Path) -> list[dict]:
+    try:
+        with open(destino / "indice.csv", encoding="utf-8-sig", newline="") as fh:
+            return list(csv.DictReader(fh, delimiter=";"))
+    except OSError:
+        return []
+
+
+def _clase(f: dict) -> str:
+    if f.get("estado") != "OK":
+        return "Con problemas"
+    return "Con documentos" if f.get("documentos_asociados") else "Sin documentos"
+
+
+def _importe_num(texto: str) -> float:
+    try:
+        return float(texto.replace(".", "").replace(",", "."))
+    except ValueError:
+        return 0.0
+
+
+def _es_pdf(p: Path) -> bool:
+    return p.is_file() and p.suffix.lower() == ".pdf"
 
 
 def _abrir(ruta: Path) -> None:
@@ -47,394 +127,966 @@ def _abrir(ruta: Path) -> None:
     if hasattr(os, "startfile"):
         os.startfile(ruta)  # type: ignore[attr-defined]
     else:  # solo para probar fuera de Windows
-        import subprocess
         subprocess.Popen(["xdg-open", str(ruta)])
 
 
-def _importe_num(texto: str) -> float:
+def _copiar_uno(origen: Path, destino: Path) -> bool:
+    """Copia sin pisar nunca: si ya está el mismo archivo no hace nada; si hay otro con
+    el mismo nombre, agrega ' (2)'. Devuelve True si copió."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    if destino.exists():
+        if filecmp.cmp(origen, destino, shallow=False):
+            return False
+        destino = nombre_libre(destino.parent, destino.stem, ext=destino.suffix)
+    shutil.copy2(origen, destino)
+    return True
+
+
+def _dentro(ruta: Path, carpeta: Path) -> bool:
     try:
-        return float(texto.replace(".", "").replace(",", "."))
+        ruta.resolve().relative_to(carpeta.resolve())
+        return True
     except ValueError:
-        return 0.0
+        return False
 
 
-class App:
-    def __init__(self, raiz: tk.Tk):
-        self.raiz = raiz
+Base = (ctk.CTk, TkinterDnD.DnDWrapper) if TkinterDnD else (ctk.CTk,)
+
+
+class App(*Base):
+    def __init__(self):
+        super().__init__(fg_color=FONDO)
+        self.dnd = False
+        if TkinterDnD:
+            try:
+                self.TkdndVersion = TkinterDnD._require(self)
+                self.dnd = True
+            except Exception:
+                pass
         self.cfg = cargar_config()
         pref = _leer_json(PREFERENCIAS)
-        self.madre = tk.StringVar(value=pref.get("madre") or str(self.cfg.carpeta_madre or ""))
-        self.salida = tk.StringVar(value=pref.get("salida") or str(self.cfg.carpeta_salida or ""))
-        self.filtro = tk.StringVar(value="Todas")
-        self.buscar = tk.StringVar()
-        self.estado = tk.StringVar(value="Listo.")
-        self.cola: queue.Queue = queue.Queue()
-        self.trabajando = False
-        self.filas: list[dict] = []
-        self.lote_actual: str | None = None
-        self.orden = ("numero", False)
+        self.madre = Path(pref.get("madre") or self.cfg.carpeta_madre or "C:/Escaneos")
+        self.salida = Path(pref.get("salida") or self.cfg.carpeta_salida or "C:/Escaneos_Salida")
+        self.auto = ctk.BooleanVar(value=pref.get("auto", True))
+        self.nombre_tanda = ctk.StringVar(value=date.today().isoformat())
+        self.filtro = ctk.StringVar(value="Todas")
+        self.buscar = ctk.StringVar()
+        self.tandas: dict[str, Tanda] = {}
+        self.tarjetas: dict[str, dict] = {}
+        self.seleccion: str | None = None
+        self.cola_tandas: list[tuple[str, bool]] = []
+        self.trabajando: str | None = None
+        self.mensajes: queue.Queue = queue.Queue()
+        self.orden = ("fecha", False)  # por día y después por cliente
+        self.filas_vista: list[dict] = []
+        self._indices: dict[str, tuple[float, list[dict]]] = {}  # tanda -> (fecha del índice, filas)
+        self._busqueda_pendiente = None
 
-        raiz.title(TITULO)
-        raiz.geometry("1280x760")
-        raiz.minsize(980, 560)
+        for carpeta in (self.madre, self.salida):
+            try:
+                carpeta.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+
+        self.title(TITULO)
+        self.geometry("1360x820")
+        self.minsize(1100, 640)
+        self._estilo_tabla()
         self._armar()
-        self.actualizar_lotes()
-        raiz.after(100, self._revisar_cola)
+        if self.dnd:
+            self.drop_target_register(DND_FILES)
+            self.dnd_bind("<<Drop>>", self._soltar)
+            self.dnd_bind("<<DropEnter>>", lambda e: self._resaltar_zona(True))
+            self.dnd_bind("<<DropLeave>>", lambda e: self._resaltar_zona(False))
+        self.protocol("WM_DELETE_WINDOW", self._cerrar)
+        self._vigilar()
+        self.after(150, self._revisar_mensajes)
 
-    # ---------- armado de la ventana ----------
+    # ================= armado de la ventana =================
+    def _estilo_tabla(self) -> None:
+        st = ttk.Style(self)
+        st.theme_use("clam")
+        f = tkfont.Font(family=FUENTE, size=10)
+        alto = int(f.metrics("linespace") * 1.9)
+        st.configure("F.Treeview", font=(FUENTE, 10), rowheight=alto, background="white",
+                     fieldbackground="white", borderwidth=0, relief="flat")
+        st.configure("F.Treeview.Heading", font=(FUENTE, 10, "bold"), background="#eef2ef",
+                     foreground="#333", relief="flat", padding=(6, 6))
+        st.map("F.Treeview", background=[("selected", "#a5d6a7")], foreground=[("selected", "black")])
+        st.map("F.Treeview.Heading", background=[("active", "#dfe7e1")])
+
     def _armar(self) -> None:
-        r = self.raiz
-        arriba = ttk.Frame(r, padding=(10, 8))
-        arriba.pack(fill="x")
-        for fila, (texto, var) in enumerate((("Carpeta de escaneos:", self.madre),
-                                             ("Carpeta de resultados:", self.salida))):
-            ttk.Label(arriba, text=texto).grid(row=fila, column=0, sticky="w", pady=2)
-            ttk.Entry(arriba, textvariable=var, state="readonly").grid(row=fila, column=1, sticky="ew", padx=6)
-            ttk.Button(arriba, text="Cambiar…", command=lambda v=var: self.elegir_carpeta(v)).grid(row=fila, column=2)
-            ttk.Button(arriba, text="Abrir", command=lambda v=var: _abrir(Path(v.get()))).grid(row=fila, column=3, padx=(4, 0))
-        arriba.columnconfigure(1, weight=1)
+        # --- encabezado ---
+        cab = ctk.CTkFrame(self, fg_color=VERDE_OSC, corner_radius=0, height=64)
+        cab.pack(fill="x")
+        cab.pack_propagate(False)
+        ctk.CTkLabel(cab, text="🧾  " + TITULO, text_color="white",
+                     font=(FUENTE, 20, "bold")).pack(side="left", padx=18)
+        ctk.CTkButton(cab, text="⚙  Carpetas", width=110, fg_color="transparent", border_width=1,
+                      border_color="#a5d6a7", hover_color=VERDE, command=self._configurar).pack(side="right", padx=14)
+        self.sw_auto = ctk.CTkSwitch(cab, text="Procesar automáticamente", variable=self.auto,
+                                     text_color="white", font=(FUENTE, 12), progress_color="#66bb6a",
+                                     command=self._cambio_auto)
+        self.sw_auto.pack(side="right", padx=10)
+        # Buscador general: en todas las tandas, por factura, remito, parte, RECADV, OC, cliente…
+        self.caja_global = ctk.CTkEntry(
+            cab, height=36, font=(FUENTE, 13), corner_radius=18, border_width=0,
+            placeholder_text="🔎  Buscar en todas las tandas: factura, remito, parte, RECADV, OC, cliente…")
+        self.caja_global.pack(side="left", fill="x", expand=True, padx=(20, 20))
+        self.caja_global.bind("<Return>", lambda e: self._buscar_global())
+        self.caja_global.bind("<KeyRelease>", self._tecla_global)
+        self.caja_global.bind("<Escape>", lambda e: self._cerrar_busqueda())
 
-        panel = ttk.PanedWindow(r, orient="horizontal")
-        panel.pack(fill="both", expand=True, padx=10)
+        cuerpo = ctk.CTkFrame(self, fg_color="transparent")
+        cuerpo.pack(fill="both", expand=True, padx=14, pady=(12, 6))
+        cuerpo.grid_columnconfigure(1, weight=1)
+        cuerpo.grid_rowconfigure(0, weight=1)
 
-        # Izquierda: tandas de escaneo
-        izq = ttk.Labelframe(panel, text="Tandas de escaneo", padding=6)
-        panel.add(izq, weight=1)
-        self.lotes = ttk.Treeview(izq, columns=("pdf", "estado"), show="tree headings", selectmode="extended", height=18)
-        self.lotes.heading("#0", text="Tanda")
-        self.lotes.heading("pdf", text="PDF")
-        self.lotes.heading("estado", text="Estado")
-        self.lotes.column("#0", width=210)
-        self.lotes.column("pdf", width=45, anchor="e")
-        self.lotes.column("estado", width=120)
-        self.lotes.tag_configure("pendiente", foreground="#9a5b00")
-        self.lotes.pack(fill="both", expand=True)
-        self.lotes.bind("<<TreeviewSelect>>", lambda e: self._lote_elegido())
-        self.lotes.bind("<Double-1>", lambda e: self.procesar(seleccion=True))
-        botones = ttk.Frame(izq)
-        botones.pack(fill="x", pady=(6, 0))
-        self.botones_proceso = []
-        for texto, cmd in (("Procesar seleccionadas", lambda: self.procesar(seleccion=True)),
-                           ("Procesar todas las pendientes", lambda: self.procesar(seleccion=False)),
-                           ("Rehacer seleccionadas", lambda: self.procesar(seleccion=True, forzar=True)),
-                           ("Nueva tanda desde archivos…", self.nueva_tanda),
-                           ("Actualizar lista", self.actualizar_lotes)):
-            b = ttk.Button(botones, text=texto, command=cmd)
-            b.pack(fill="x", pady=1)
-            self.botones_proceso.append(b)
+        # --- columna izquierda: zona para soltar + tandas ---
+        izq = ctk.CTkFrame(cuerpo, fg_color="transparent", width=330)
+        izq.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
+        izq.grid_propagate(False)
+        izq.grid_rowconfigure(2, weight=1)
+        izq.grid_columnconfigure(0, weight=1)
 
-        # Derecha: resultado
-        der = ttk.Frame(panel)
-        panel.add(der, weight=4)
-        self.titulo_lote = ttk.Label(der, text="Elegí una tanda a la izquierda", font=("Segoe UI", 11, "bold"))
-        self.titulo_lote.pack(anchor="w", pady=(4, 0))
-        self.resumen = ttk.Label(der, text="")
-        self.resumen.pack(anchor="w", pady=(0, 4))
+        self.zona = ctk.CTkFrame(izq, fg_color="white", border_width=2, border_color="#a5d6a7", corner_radius=14)
+        self.zona.grid(row=0, column=0, sticky="ew")
+        ctk.CTkLabel(self.zona, text="📥", font=(FUENTE, 40)).pack(pady=(14, 0))
+        ctk.CTkLabel(self.zona, text=("Arrastrá acá los PDF escaneados\no una carpeta entera" if self.dnd
+                                      else "Agregá los PDF escaneados"),
+                     font=(FUENTE, 14, "bold"), text_color="#333").pack(pady=(2, 8))
+        fila = ctk.CTkFrame(self.zona, fg_color="transparent")
+        fila.pack(fill="x", padx=16)
+        ctk.CTkLabel(fila, text="Tanda:", font=(FUENTE, 12), text_color=GRIS).pack(side="left")
+        ctk.CTkEntry(fila, textvariable=self.nombre_tanda, font=(FUENTE, 12), height=30).pack(
+            side="left", fill="x", expand=True, padx=(6, 0))
+        botones = ctk.CTkFrame(self.zona, fg_color="transparent")
+        botones.pack(fill="x", padx=16, pady=(8, 14))
+        ctk.CTkButton(botones, text="Elegir archivos…", fg_color=VERDE, hover_color=VERDE_OSC,
+                      font=(FUENTE, 12, "bold"), height=34, command=self._elegir_archivos).pack(
+            side="left", fill="x", expand=True, padx=(0, 4))
+        ctk.CTkButton(botones, text="Elegir carpeta…", fg_color="white", text_color=VERDE, border_width=1,
+                      border_color=VERDE, hover_color=VERDE_CLARO, font=(FUENTE, 12), height=34,
+                      command=self._elegir_carpeta_tanda).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
-        self.pestanas = ttk.Notebook(der)
-        self.pestanas.pack(fill="both", expand=True)
+        cab_t = ctk.CTkFrame(izq, fg_color="transparent")
+        cab_t.grid(row=1, column=0, sticky="ew", pady=(14, 4))
+        ctk.CTkLabel(cab_t, text="Tandas", font=(FUENTE, 15, "bold")).pack(side="left")
+        ctk.CTkButton(cab_t, text="📂", width=34, height=28, fg_color="white", text_color="#333",
+                      hover_color=GRIS_CLARO, command=lambda: _abrir(self.madre)).pack(side="right")
+        self.lista = ctk.CTkScrollableFrame(izq, fg_color="transparent")
+        self.lista.grid(row=2, column=0, sticky="nsew")
+        self.lista_vacia = ctk.CTkLabel(self.lista, text="Todavía no hay tandas.", text_color=GRIS,
+                                        font=(FUENTE, 12))
 
-        tab_f = ttk.Frame(self.pestanas, padding=4)
-        self.pestanas.add(tab_f, text="Facturas")
-        barra = ttk.Frame(tab_f)
-        barra.pack(fill="x", pady=(0, 4))
-        ttk.Label(barra, text="Mostrar:").pack(side="left")
-        cb = ttk.Combobox(barra, textvariable=self.filtro, state="readonly", width=16,
-                          values=("Todas", "Con problemas", "Con documentos", "Sin documentos"))
-        cb.pack(side="left", padx=4)
-        cb.bind("<<ComboboxSelected>>", lambda e: self._llenar_facturas())
-        ttk.Label(barra, text="Buscar:").pack(side="left", padx=(10, 0))
-        e = ttk.Entry(barra, textvariable=self.buscar, width=28)
-        e.pack(side="left", padx=4)
-        self.buscar.trace_add("write", lambda *_: self._llenar_facturas())
-        for texto, cmd in (("Abrir índice en Excel", self.abrir_indice),
-                           ("Abrir carpeta del resultado", self.abrir_resultado),
-                           ("Abrir PDF", self.abrir_pdf)):
-            ttk.Button(barra, text=texto, command=cmd).pack(side="right", padx=2)
+        # --- columna derecha: resultado ---
+        self.der = ctk.CTkFrame(cuerpo, fg_color="white", corner_radius=14)
+        self.der.grid(row=0, column=1, sticky="nsew")
+        self._armar_vacio()
+        self._armar_resultado()
+        self._armar_busqueda()
+        self._mostrar_tanda(None)
 
-        marco = ttk.Frame(tab_f)
+        # --- barra de estado ---
+        pie = ctk.CTkFrame(self, fg_color="white", corner_radius=0, height=40)
+        pie.pack(fill="x", side="bottom")
+        pie.pack_propagate(False)
+        self.lbl_estado = ctk.CTkLabel(pie, text="", font=(FUENTE, 12), text_color="#333", anchor="w")
+        self.lbl_estado.pack(side="left", padx=14, fill="x", expand=True)
+        self.barra = ctk.CTkProgressBar(pie, width=260, progress_color=VERDE)  # se muestra solo al procesar
+        self.barra.set(0)
+
+    def _armar_vacio(self) -> None:
+        self.vacio = ctk.CTkFrame(self.der, fg_color="transparent")
+        ctk.CTkLabel(self.vacio, text="📄", font=(FUENTE, 64)).pack(pady=(110, 4))
+        ctk.CTkLabel(self.vacio, text="Elegí una tanda de la izquierda", font=(FUENTE, 18, "bold")).pack()
+        ctk.CTkLabel(self.vacio, font=(FUENTE, 13), text_color=GRIS, justify="center",
+                     text="o arrastrá a esta ventana los PDF recién escaneados.\n"
+                          "Se procesan solos y el resultado aparece acá.").pack(pady=6)
+
+    def _armar_resultado(self) -> None:
+        r = self.res = ctk.CTkFrame(self.der, fg_color="transparent")
+        top = ctk.CTkFrame(r, fg_color="transparent")
+        top.pack(fill="x", padx=18, pady=(14, 0))
+        self.lbl_tanda = ctk.CTkLabel(top, text="", font=(FUENTE, 20, "bold"), anchor="w")
+        self.lbl_tanda.pack(side="left")
+        self.lbl_insignia = ctk.CTkLabel(top, text="", corner_radius=10, font=(FUENTE, 12, "bold"), height=26)
+        self.lbl_insignia.pack(side="left", padx=10)
+        for texto, cmd in (("Rehacer", self._rehacer), ("Procesar ahora", self._procesar_ahora),
+                           ("Abrir carpeta", self._abrir_resultado), ("Excel", self._abrir_indice)):
+            ctk.CTkButton(top, text=texto, width=100, height=30, fg_color="white", text_color="#333",
+                          border_width=1, border_color="#cfd8dc", hover_color=GRIS_CLARO,
+                          command=cmd).pack(side="right", padx=3)
+        self.lbl_sub = ctk.CTkLabel(r, text="", font=(FUENTE, 12), text_color=GRIS, anchor="w")
+        self.lbl_sub.pack(fill="x", padx=18)
+
+        tarjetas = ctk.CTkFrame(r, fg_color="transparent")
+        tarjetas.pack(fill="x", padx=12, pady=(8, 4))
+        self.num = {}
+        for i, (filtro, titulo, color, fondo) in enumerate((
+                ("Todas", "Facturas", "#333333", "#f1f3f4"),
+                ("Con documentos", "Con documentos", VERDE, VERDE_CLARO),
+                ("Sin documentos", "Sin documentos", AMARILLO, AMARILLO_CLARO),
+                ("Con problemas", "Con problemas", ROJO, ROJO_CLARO))):
+            tarjetas.grid_columnconfigure(i, weight=1)
+            t = ctk.CTkFrame(tarjetas, fg_color=fondo, corner_radius=12, border_width=2, border_color=fondo)
+            t.grid(row=0, column=i, sticky="ew", padx=6)
+            n = ctk.CTkLabel(t, text="0", font=(FUENTE, 30, "bold"), text_color=color)
+            n.pack(pady=(8, 0))
+            c = ctk.CTkLabel(t, text=titulo, font=(FUENTE, 12), text_color=color)
+            c.pack(pady=(0, 8))
+            for w in (t, n, c):
+                w.bind("<Button-1>", lambda e, f=filtro: self._filtrar(f))
+                w.configure(cursor="hand2")
+            self.num[filtro] = (t, n, fondo, color)
+
+        self.tabs = ctk.CTkTabview(r, fg_color="transparent", segmented_button_selected_color=VERDE,
+                                   segmented_button_selected_hover_color=VERDE_OSC, anchor="w")
+        self.tabs.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        tf = self.tabs.add("Facturas")
+        tp = self.tabs.add("Problemas y avisos")
+        tr = self.tabs.add("Registro")
+
+        busq = ctk.CTkFrame(tf, fg_color="transparent")
+        busq.pack(fill="x", pady=(0, 6))
+        # Sin textvariable: así se ve el texto de ayuda del cuadro de búsqueda.
+        self.caja_buscar = ctk.CTkEntry(busq, placeholder_text="🔎  Buscar factura, cliente, sucursal, documento…",
+                                        height=32, font=(FUENTE, 12))
+        self.caja_buscar.pack(side="left", fill="x", expand=True)
+        self.caja_buscar.bind("<KeyRelease>", lambda e: (self.buscar.set(self.caja_buscar.get()),
+                                                         self._llenar_tabla()))
+        self.lbl_filtro = ctk.CTkLabel(busq, text="", font=(FUENTE, 12), text_color=GRIS)
+        self.lbl_filtro.pack(side="left", padx=10)
+
+        # El detalle va abajo y se acomoda antes que la tabla, para que nunca quede tapado.
+        self.lbl_detalle = ctk.CTkLabel(tf, text="Doble clic en una factura para abrir su PDF.", anchor="w",
+                                        justify="left", font=(FUENTE, 12), text_color=GRIS, wraplength=900)
+        self.lbl_detalle.pack(side="bottom", fill="x", pady=(6, 0))
+
+        marco = ctk.CTkFrame(tf, fg_color="white", border_width=1, border_color="#dfe3e1", corner_radius=8)
         marco.pack(fill="both", expand=True)
-        self.tabla = ttk.Treeview(marco, columns=[c for c, _, _ in COLUMNAS], show="headings")
+        self.tabla = ttk.Treeview(marco, columns=[c for c, _, _ in COLUMNAS], show="headings", style="F.Treeview")
         for col, titulo, ancho in COLUMNAS:
             self.tabla.heading(col, text=titulo, command=lambda c=col: self._ordenar(c))
-            self.tabla.column(col, width=ancho, anchor="e" if col == "importe" else "w", stretch=col == "motivo")
-        self.tabla.tag_configure("problema", background="#fde2e1")
-        self.tabla.tag_configure("sin", background="#fff6d6")
-        sy = ttk.Scrollbar(marco, orient="vertical", command=self.tabla.yview)
-        sx = ttk.Scrollbar(marco, orient="horizontal", command=self.tabla.xview)
+            self.tabla.column(col, width=ancho, minwidth=60, anchor="e" if col == "importe" else "w",
+                              stretch=col == "motivo")
+        self.tabla.tag_configure("Con problemas", background=ROJO_CLARO)
+        self.tabla.tag_configure("Sin documentos", background=AMARILLO_CLARO)
+        self.tabla.tag_configure("Con documentos", background="white")
+        sy = ctk.CTkScrollbar(marco, command=self.tabla.yview)
+        sx = ctk.CTkScrollbar(marco, orientation="horizontal", command=self.tabla.xview)
         self.tabla.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
-        self.tabla.grid(row=0, column=0, sticky="nsew")
+        self.tabla.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=(4, 0))
         sy.grid(row=0, column=1, sticky="ns")
         sx.grid(row=1, column=0, sticky="ew")
-        marco.rowconfigure(0, weight=1)
-        marco.columnconfigure(0, weight=1)
-        self.tabla.bind("<Double-1>", lambda e: self.abrir_pdf())
-        self.tabla.bind("<Return>", lambda e: self.abrir_pdf())
-        ttk.Label(tab_f, text="Doble clic en una factura para abrir su PDF.  Rojo: con problemas (carpeta Otros).  "
-                              "Amarillo: sin documentos.", foreground="#555").pack(anchor="w", pady=(4, 0))
+        marco.grid_rowconfigure(0, weight=1)
+        marco.grid_columnconfigure(0, weight=1)
+        self.tabla.bind("<Double-1>", lambda e: self._abrir_pdf())
+        self.tabla.bind("<Return>", lambda e: self._abrir_pdf())
+        self.tabla.bind("<<TreeviewSelect>>", lambda e: self._detalle())
 
-        self.texto_problemas = self._pestana_texto("Problemas y avisos")
-        self.texto_registro = self._pestana_texto("Registro")
+        self.txt_problemas = ctk.CTkTextbox(tp, font=("Consolas", 12), wrap="word")
+        self.txt_problemas.pack(fill="both", expand=True)
+        self.txt_registro = ctk.CTkTextbox(tr, font=("Consolas", 12), wrap="word")
+        self.txt_registro.pack(fill="both", expand=True)
 
-        abajo = ttk.Frame(r, padding=(10, 6))
-        abajo.pack(fill="x")
-        self.barra = ttk.Progressbar(abajo, mode="determinate", length=260)
-        self.barra.pack(side="right")
-        ttk.Label(abajo, textvariable=self.estado).pack(side="left")
+    # ================= tandas: vigilancia y estado =================
+    def _vigilar(self) -> None:
+        try:
+            self._revisar_tandas()
+        except Exception as e:  # la vigilancia no debe cortarse nunca
+            self._registro(f"Error al revisar la carpeta de escaneos: {e}")
+        self.after(INTERVALO_MS, self._vigilar)
 
-    def _pestana_texto(self, titulo: str) -> tk.Text:
-        marco = ttk.Frame(self.pestanas, padding=4)
-        self.pestanas.add(marco, text=titulo)
-        t = tk.Text(marco, wrap="word", font=("Consolas", 10), state="disabled")
-        s = ttk.Scrollbar(marco, orient="vertical", command=t.yview)
-        t.configure(yscrollcommand=s.set)
-        t.pack(side="left", fill="both", expand=True)
-        s.pack(side="right", fill="y")
-        return t
-
-    @staticmethod
-    def _poner_texto(t: tk.Text, contenido: str, agregar: bool = False) -> None:
-        t.configure(state="normal")
-        if not agregar:
-            t.delete("1.0", "end")
-        t.insert("end", contenido)
-        t.see("end" if agregar else "1.0")
-        t.configure(state="disabled")
-
-    # ---------- carpetas y tandas ----------
-    def _guardar_preferencias(self) -> None:
-        PREFERENCIAS.write_text(json.dumps({"madre": self.madre.get(), "salida": self.salida.get()},
-                                           ensure_ascii=False, indent=1), encoding="utf-8")
-
-    def elegir_carpeta(self, var: tk.StringVar) -> None:
-        nueva = filedialog.askdirectory(initialdir=var.get() or "C:/", title="Elegir carpeta")
-        if nueva:
-            var.set(str(Path(nueva)))
-            self._guardar_preferencias()
-            self.actualizar_lotes()
-
-    def _destino(self, lote: str) -> Path:
-        return Path(self.salida.get()) / lote
-
-    def actualizar_lotes(self) -> None:
-        sel = set(self.lotes.selection())
-        self.lotes.delete(*self.lotes.get_children())
-        madre = Path(self.madre.get())
-        if not madre.is_dir():
-            self.estado.set(f"No existe la carpeta de escaneos: {madre}")
+    def _revisar_tandas(self) -> None:
+        if not self.madre.is_dir():
+            self._estado(f"⚠  No se encuentra la carpeta de escaneos: {self.madre}. Revisá «Carpetas».")
             return
-        sueltos = [p for p in madre.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"]
-        for carpeta in sorted((p for p in madre.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
-            n = sum(1 for p in carpeta.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf")
-            man = _leer_json(self._destino(carpeta.name) / MANIFIESTO)
-            if not man:
-                estado, tag = "Sin procesar", "pendiente"
-            elif len(man.get("hashes", [])) < n:
-                estado, tag = "Hay archivos nuevos", "pendiente"
-            else:
-                estado, tag = "Procesada", ""
-            self.lotes.insert("", "end", iid=carpeta.name, text=carpeta.name, values=(n, estado), tags=(tag,))
-        for iid in sel:
-            if self.lotes.exists(iid):
-                self.lotes.selection_add(iid)
-        if sueltos:
-            self.estado.set(f"Atención: hay {len(sueltos)} PDF sueltos en la carpeta de escaneos. "
-                            "No se procesan: ponelos en una subcarpeta (una por tanda).")
-        elif not self.lotes.get_children():
-            self.estado.set("No hay tandas. Creá una subcarpeta por tanda o usá «Nueva tanda desde archivos…».")
-
-    def nueva_tanda(self) -> None:
-        madre = Path(self.madre.get())
-        if not madre.is_dir():
-            messagebox.showwarning(TITULO, "Primero elegí una carpeta de escaneos que exista.")
-            return
-        archivos = filedialog.askopenfilenames(title="Elegir los PDF escaneados de la tanda",
-                                               filetypes=[("PDF", "*.pdf")])
-        if not archivos:
-            return
-        nombre = simpledialog.askstring(TITULO, "Nombre de la tanda (por ejemplo: Reclamo cencosud DIC 26):",
-                                        parent=self.raiz)
-        if not nombre or not nombre.strip():
-            return
-        nombre = "".join(c for c in nombre.strip() if c not in '<>:"/\\|?*')
-        destino = madre / nombre
-        destino.mkdir(exist_ok=True)
-        copiados = 0
-        for a in archivos:
-            origen = Path(a)
-            dst = destino / origen.name
-            if dst.exists():  # nunca pisar un escaneo
+        ahora = time.time()
+        vistas = set()
+        sueltos = 0
+        for d in sorted(self.madre.iterdir(), key=lambda p: p.name.lower()):
+            if not d.is_dir():
+                sueltos += _es_pdf(d)
                 continue
-            shutil.copy2(origen, dst)  # se copia: el archivo elegido queda como estaba
-            copiados += 1
-        self.actualizar_lotes()
-        if self.lotes.exists(nombre):
-            self.lotes.selection_set(nombre)
-        self.estado.set(f"Se copiaron {copiados} PDF a la tanda «{nombre}». Ahora podés procesarla.")
+            vistas.add(d.name)
+            pdfs = [p for p in d.rglob("*") if _es_pdf(p)]
+            datos = [(p, p.stat()) for p in pdfs]
+            # La fecha de creación es cuando el archivo llegó a esta carpeta (una copia conserva la
+            # fecha de modificación vieja), así que se usa la más nueva de las dos.
+            firma = tuple(sorted((str(p.relative_to(d)), s.st_size,
+                                  int(max(s.st_mtime, getattr(s, "st_birthtime", s.st_ctime))))
+                                 for p, s in datos))
+            t = self.tandas.get(d.name)
+            if t is None:
+                t = self.tandas[d.name] = Tanda(d.name, d)
+            t.n_pdf, t.firma = len(pdfs), firma
+            t.ultimo_cambio = max((x[2] for x in firma), default=0)
+            if t.estado in ("en_cola", "procesando"):
+                continue
+            destino = self.salida / d.name
+            if not pdfs:
+                t.estado = "vacia"
+            elif t.intentada is not None:
+                if t.intentada != firma:  # llegaron o cambiaron archivos desde la última vez
+                    t.intentada = None
+                    self._estado_nuevo(t, ahora)
+            else:
+                man = destino / MANIFIESTO
+                if man.exists() and man.stat().st_mtime >= t.ultimo_cambio and self._version_ok(man):
+                    self._marcar_lista(t)
+                else:
+                    self._estado_nuevo(t, ahora)
+        for nombre in list(self.tandas):
+            if nombre not in vistas and self.tandas[nombre].estado not in ("en_cola", "procesando"):
+                del self.tandas[nombre]
+        self._dibujar_tandas()
+        if sueltos and not self.trabajando:
+            self._estado(f"⚠  Hay {sueltos} PDF sueltos en {self.madre}. Arrastralos a la ventana o ponelos "
+                         "en una subcarpeta para que se procesen.")
+        self._arrancar()
 
-    # ---------- procesamiento ----------
-    def procesar(self, seleccion: bool, forzar: bool = False) -> None:
-        if self.trabajando:
-            return
-        salida = Path(self.salida.get())
-        if not self.salida.get():
-            messagebox.showwarning(TITULO, "Elegí la carpeta de resultados.")
-            return
-        if seleccion:
-            lotes = list(self.lotes.selection())
-            if not lotes:
-                messagebox.showinfo(TITULO, "Elegí una o más tandas de la lista.")
-                return
+    def _version_ok(self, man: Path) -> bool:
+        """La tanda se armó con la forma de carpetas actual (si no, se rehace sola)."""
+        cache = self.__dict__.setdefault("_versiones", {})
+        mtime = man.stat().st_mtime
+        if cache.get(man, (None,))[0] != mtime:
+            cache[man] = (mtime, _leer_json(man).get("version_salida"))
+        return cache[man][1] == VERSION_SALIDA
+
+    def _estado_nuevo(self, t: Tanda, ahora: float) -> None:
+        if ahora - t.ultimo_cambio < ESPERA:
+            t.estado = "esperando"
         else:
-            lotes = [i for i in self.lotes.get_children() if "pendiente" in self.lotes.item(i, "tags")]
-            if not lotes:
-                messagebox.showinfo(TITULO, "No hay tandas pendientes: todas están procesadas.")
-                return
-        if forzar and not messagebox.askyesno(
-                TITULO, "Se van a rehacer los PDF de las tandas elegidas (los escaneos originales no se tocan). "
-                        "¿Seguir?"):
+            t.estado = "pendiente"
+            if self.auto.get():
+                self._encolar(t.nombre)
+
+    def _marcar_lista(self, t: Tanda) -> None:
+        t.filas = _leer_indice(self.salida / t.nombre)
+        t.estado = "problemas" if any(_clase(f) == "Con problemas" for f in t.filas) else "lista"
+
+    def _encolar(self, nombre: str, forzar: bool = False) -> None:
+        t = self.tandas.get(nombre)
+        if t is None or t.estado == "procesando" or any(n == nombre for n, _ in self.cola_tandas):
             return
-        madre = Path(self.madre.get())
-        self.trabajando = True
-        for b in self.botones_proceso:
-            b.state(["disabled"])
-        self._poner_texto(self.texto_registro, "")
-        self.pestanas.select(2)
-        threading.Thread(target=self._trabajo, args=([madre / l for l in lotes], salida, forzar),
-                         daemon=True).start()
+        self.cola_tandas.append((nombre, forzar))
+        t.estado = "en_cola"
 
-    def _trabajo(self, lotes: list[Path], salida: Path, forzar: bool) -> None:
-        aviso = lambda m: self.cola.put(("log", m))
-        ultimo = None
-        for i, lote in enumerate(lotes, 1):
-            self.cola.put(("estado", f"Procesando «{lote.name}» ({i} de {len(lotes)})…"))
-            self.cola.put(("progreso", (0, 1)))
-            aviso(f"== Tanda: {lote.name}")
-            try:
-                procesar_lote(lote, salida, self.cfg, forzar=forzar, aviso=aviso,
-                              progreso=lambda h, t: self.cola.put(("progreso", (h, t))))
-                ultimo = lote.name
-            except Exception as e:  # una tanda con problemas no frena a las demás
-                aviso(f"ERROR en «{lote.name}»: {e}\n{traceback.format_exc()}")
-        self.cola.put(("fin", ultimo))
+    def _arrancar(self) -> None:
+        if self.trabajando or not self.cola_tandas:
+            return
+        nombre, forzar = self.cola_tandas.pop(0)
+        t = self.tandas.get(nombre)
+        if t is None:
+            return self._arrancar()
+        self.trabajando = nombre
+        t.estado, t.progreso, t.intentada, t.mensaje = "procesando", (0, 0), t.firma, ""
+        self._dibujar_tandas()
+        self._actualizar_cabecera()
+        self.txt_registro.delete("1.0", "end")
+        self.barra.set(0)
+        self.barra.pack(side="right", padx=14)
+        self._estado(f"⏳  Procesando «{nombre}»…")
+        threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar), daemon=True).start()
 
-    def _revisar_cola(self) -> None:
+    def _trabajo(self, nombre: str, ruta: Path, forzar: bool) -> None:
+        m = self.mensajes
+        try:
+            res, _ = procesar_lote(ruta, self.salida, self.cfg, forzar=forzar,
+                                   aviso=lambda txt: m.put(("log", txt)),
+                                   progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))))
+            m.put(("fin", (nombre, "ok" if res else "nada", "")))
+        except Exception as e:  # una tanda con problemas no frena a las demás
+            m.put(("log", traceback.format_exc()))
+            m.put(("fin", (nombre, "error", str(e))))
+
+    def _revisar_mensajes(self) -> None:
         try:
             while True:
-                tipo, dato = self.cola.get_nowait()
+                tipo, dato = self.mensajes.get_nowait()
                 if tipo == "log":
-                    self._poner_texto(self.texto_registro, dato + "\n", agregar=True)
-                elif tipo == "estado":
-                    self.estado.set(dato)
+                    self._registro(dato)
                 elif tipo == "progreso":
-                    hechas, total = dato
-                    self.barra.configure(maximum=max(total, 1), value=hechas)
-                    if total > 1:
-                        self.estado.set(f"Analizando páginas: {hechas} de {total}…")
+                    nombre, h, tot = dato
+                    t = self.tandas.get(nombre)
+                    if t:
+                        t.progreso = (h, tot)
+                        self._dibujar_tarjeta(t)
+                    self.barra.set(h / max(tot, 1))
+                    self._estado(f"⏳  Procesando «{nombre}»: página {h} de {tot}")
+                elif tipo == "copiado":
+                    self._copiado(*dato)
                 elif tipo == "fin":
-                    self.trabajando = False
-                    for b in self.botones_proceso:
-                        b.state(["!disabled"])
-                    self.barra.configure(value=0)
-                    self.estado.set("Terminado.")
-                    self.actualizar_lotes()
-                    if dato and self.lotes.exists(dato):
-                        self.lotes.selection_set(dato)
-                        self.pestanas.select(0)
+                    self._fin(*dato)
         except queue.Empty:
             pass
-        self.raiz.after(100, self._revisar_cola)
+        self.after(150, self._revisar_mensajes)
 
-    # ---------- resultado de una tanda ----------
-    def _lote_elegido(self) -> None:
-        sel = self.lotes.selection()
-        if len(sel) != 1:
-            return
-        self.lote_actual = sel[0]
-        destino = self._destino(self.lote_actual)
-        self.titulo_lote.configure(text=self.lote_actual)
-        self.filas = []
-        indice = destino / "indice.csv"
-        if indice.exists():
-            with open(indice, encoding="utf-8-sig", newline="") as fh:
-                self.filas = list(csv.DictReader(fh, delimiter=";"))
-        if self.filas:
-            con = sum(1 for f in self.filas if f["estado"] == "OK" and f["documentos_asociados"])
-            sin = sum(1 for f in self.filas if f["estado"] == "OK" and not f["documentos_asociados"])
-            prob = sum(1 for f in self.filas if f["estado"] != "OK")
-            self.resumen.configure(text=f"{len(self.filas)} facturas:  {con} con documentos,  {sin} sin documentos,  "
-                                        f"{prob} con problemas")
+    def _fin(self, nombre: str, resultado: str, error: str) -> None:
+        self.trabajando = None
+        self.barra.pack_forget()
+        t = self.tandas.get(nombre)
+        if t:
+            if resultado == "error":
+                t.estado, t.mensaje = "error", error
+                self._estado(f"❌  Error al procesar «{nombre}»: {error}")
+            elif (self.salida / nombre / MANIFIESTO).exists():
+                self._marcar_lista(t)
+                prob = sum(1 for f in t.filas if _clase(f) == "Con problemas")
+                self._estado(f"✅  «{nombre}» lista: {len(t.filas)} facturas"
+                             + (f", {prob} para revisar." if prob else ", sin problemas."))
+            else:
+                t.estado = "sin_nuevos"
+                t.mensaje = "Todos sus archivos ya se habían procesado en otra tanda."
+                self._estado(f"ℹ  «{nombre}»: {t.mensaje}")
+            self._dibujar_tarjeta(t)
+            if resultado != "nada":
+                self.bell()
+        if not self.vista_busqueda.winfo_ismapped() and self.seleccion in (nombre, None):
+            self._mostrar_tanda(nombre)
+        self._arrancar()
+
+    # ================= tarjetas de tandas =================
+    def _dibujar_tandas(self) -> None:
+        for nombre in list(self.tarjetas):
+            if nombre not in self.tandas:
+                self.tarjetas.pop(nombre)["marco"].destroy()
+        orden = sorted(self.tandas.values(), key=lambda t: t.ultimo_cambio, reverse=True)
+        for t in orden:
+            if t.nombre not in self.tarjetas:
+                self._crear_tarjeta(t)
+            self._dibujar_tarjeta(t)
+        nombres = [t.nombre for t in orden]
+        if nombres != getattr(self, "_orden_tarjetas", None):  # reordenar solo si cambió (evita parpadeo)
+            self._orden_tarjetas = nombres
+            for n in nombres:  # más recientes arriba
+                self.tarjetas[n]["marco"].pack_forget()
+            for n in nombres:
+                self.tarjetas[n]["marco"].pack(fill="x", pady=4, padx=(0, 4))
+        if orden:
+            self.lista_vacia.pack_forget()
         else:
-            self.resumen.configure(text="Todavía no se procesó. Usá «Procesar seleccionadas».")
-        self._llenar_facturas()
-        leeme = destino / LEEME
-        self._poner_texto(self.texto_problemas,
-                          leeme.read_text(encoding="utf-8-sig", errors="replace") if leeme.exists()
-                          else "Sin problemas ni avisos." if self.filas else "")
-        log = destino / "log.txt"
-        if not self.trabajando:
-            self._poner_texto(self.texto_registro,
-                              log.read_text(encoding="utf-8-sig", errors="replace") if log.exists() else "")
+            self.lista_vacia.pack(pady=20)
+        if self.seleccion and self.seleccion not in self.tandas:
+            self._mostrar_tanda(None)
 
-    def _llenar_facturas(self) -> None:
+    def _crear_tarjeta(self, t: Tanda) -> None:
+        marco = ctk.CTkFrame(self.lista, fg_color="white", corner_radius=10, border_width=2, border_color="white")
+        nombre = ctk.CTkLabel(marco, text=t.nombre, font=(FUENTE, 13, "bold"), anchor="w")
+        nombre.pack(fill="x", padx=12, pady=(8, 0))
+        fila = ctk.CTkFrame(marco, fg_color="transparent")
+        fila.pack(fill="x", padx=12, pady=(2, 8))
+        info = ctk.CTkLabel(fila, text="", font=(FUENTE, 11), text_color=GRIS, anchor="w")
+        info.pack(side="left")
+        insignia = ctk.CTkLabel(fila, text="", corner_radius=9, font=(FUENTE, 11, "bold"), height=22)
+        insignia.pack(side="right")
+        barra = ctk.CTkProgressBar(marco, height=6, progress_color=AZUL)
+        for w in (marco, nombre, fila, info, insignia):
+            w.bind("<Button-1>", lambda e, n=t.nombre: self._mostrar_tanda(n))
+            w.configure(cursor="hand2")
+        self.tarjetas[t.nombre] = {"marco": marco, "info": info, "insignia": insignia, "barra": barra}
+
+    def _dibujar_tarjeta(self, t: Tanda) -> None:
+        w = self.tarjetas.get(t.nombre)
+        if not w:
+            return
+        texto, color, fondo = ESTADOS[t.estado]
+        if t.estado == "procesando" and t.progreso[1]:
+            texto = f"Procesando {100 * t.progreso[0] // t.progreso[1]}%"
+        elif t.estado == "problemas":
+            n = sum(1 for f in t.filas if _clase(f) == "Con problemas")
+            texto = f"{n} para revisar"
+        w["insignia"].configure(text=f"  {texto}  ", text_color=color, fg_color=fondo)
+        cuando = datetime.fromtimestamp(t.ultimo_cambio).strftime("%d/%m %H:%M") if t.ultimo_cambio else ""
+        facturas = f" · {len(t.filas)} facturas" if t.estado in ("lista", "problemas") else ""
+        w["info"].configure(text=f"{t.n_pdf} PDF{facturas} · {cuando}")
+        w["marco"].configure(border_color=VERDE if t.nombre == self.seleccion else "white")
+        if t.estado == "procesando":
+            w["barra"].set(t.progreso[0] / max(t.progreso[1], 1))
+            if not w["barra"].winfo_ismapped():
+                w["barra"].pack(fill="x", padx=12, pady=(0, 8))
+        elif w["barra"].winfo_ismapped():
+            w["barra"].pack_forget()
+
+    # ================= resultado de una tanda =================
+    def _mostrar_tanda(self, nombre: str | None) -> None:
+        anterior, self.seleccion = self.seleccion, nombre
+        for n in {anterior, nombre} - {None}:
+            if n in self.tandas:
+                self._dibujar_tarjeta(self.tandas[n])
+        t = self.tandas.get(nombre) if nombre else None
+        self.vista_busqueda.pack_forget()
+        if t is None:
+            self.seleccion = None
+            self.res.pack_forget()
+            self.vacio.pack(fill="both", expand=True)
+            return
+        self.vacio.pack_forget()
+        self.res.pack(fill="both", expand=True)
+        if t.estado in ("lista", "problemas"):
+            t.filas = _leer_indice(self.salida / t.nombre)
+        self._actualizar_cabecera()
+        cuenta = {f: 0 for f in FILTROS}
+        for f in t.filas:
+            cuenta["Todas"] += 1
+            cuenta[_clase(f)] += 1
+        for filtro, (_, lbl, _, _) in self.num.items():
+            lbl.configure(text=str(cuenta[filtro]))
+        if anterior != nombre:
+            self.buscar.set("")
+            if self.caja_buscar.get():  # borrar un cuadro ya vacío esconde el texto de ayuda
+                self.caja_buscar.delete(0, "end")
+            self.filtro.set("Todas")
+            self.lbl_detalle.configure(text="Doble clic en una factura para abrir su PDF.", text_color=GRIS)
+        self._filtrar(self.filtro.get())
+        destino = self.salida / t.nombre
+        leeme = destino / LEEME
+        self._poner(self.txt_problemas, leeme.read_text(encoding="utf-8-sig", errors="replace")
+                    if leeme.exists() else ("Sin problemas ni avisos. 👍" if t.filas else ""))
+        log = destino / "log.txt"
+        if self.trabajando != nombre:
+            self._poner(self.txt_registro, log.read_text(encoding="utf-8-sig", errors="replace")
+                        if log.exists() else "")
+
+    def _actualizar_cabecera(self) -> None:
+        t = self.tandas.get(self.seleccion) if self.seleccion else None
+        if t is None:
+            return
+        texto, color, fondo = ESTADOS[t.estado]
+        self.lbl_tanda.configure(text=t.nombre)
+        self.lbl_insignia.configure(text=f"  {texto}  ", text_color=color, fg_color=fondo)
+        sub = f"{t.n_pdf} PDF escaneados  ·  {t.ruta}"
+        if t.estado == "pendiente" and not self.auto.get():
+            sub = "Sin procesar: tocá «Procesar ahora».  ·  " + sub
+        elif t.estado in ("esperando", "en_cola"):
+            sub = "Se va a procesar sola en unos segundos.  ·  " + sub
+        elif t.mensaje:
+            sub = t.mensaje
+        self.lbl_sub.configure(text=sub)
+
+    def _filtrar(self, filtro: str) -> None:
+        self.filtro.set(filtro)
+        for f, (marco, _, fondo, color) in self.num.items():
+            marco.configure(border_color=color if f == filtro else fondo)
+        self._llenar_tabla()
+
+    def _llenar_tabla(self) -> None:
+        t = self.tandas.get(self.seleccion) if self.seleccion else None
         self.tabla.delete(*self.tabla.get_children())
+        if t is None:
+            return
         filtro, texto = self.filtro.get(), self.buscar.get().strip().lower()
         col, inv = self.orden
-        filas = sorted(self.filas, key=(lambda f: _importe_num(f[col])) if col == "importe" else
-                       (lambda f: f.get(col, "").lower()), reverse=inv)
-        for i, f in enumerate(filas):
-            problema = f["estado"] != "OK"
-            if filtro == "Con problemas" and not problema:
-                continue
-            if filtro == "Con documentos" and (problema or not f["documentos_asociados"]):
-                continue
-            if filtro == "Sin documentos" and (problema or f["documentos_asociados"]):
-                continue
-            if texto and texto not in " ".join(f.values()).lower():
-                continue
-            tag = "problema" if problema else "" if f["documentos_asociados"] else "sin"
-            valores = [f.get(c, "") if c != "estado" else ("Problema" if problema else "OK") for c, _, _ in COLUMNAS]
-            self.tabla.insert("", "end", iid=str(self.filas.index(f)), values=valores, tags=(tag,))
+
+        def clave(f):  # la columna elegida y, para desempatar, día y cliente
+            principal = _importe_num(f.get(col, "")) if col == "importe" else f.get(col, "").lower()
+            return principal, f.get("fecha", ""), f.get("cliente", "").lower(), f.get("numero", "")
+        self.filas_vista = [f for f in sorted(t.filas, key=clave, reverse=inv)
+                            if (filtro == "Todas" or _clase(f) == filtro)
+                            and (not texto or texto in " ".join(f.values()).lower())]
+        for i, f in enumerate(self.filas_vista):
+            self.tabla.insert("", "end", iid=str(i), values=[f.get(c, "") for c, _, _ in COLUMNAS],
+                              tags=(_clase(f),))
+        self.lbl_filtro.configure(text=f"{len(self.filas_vista)} de {len(t.filas)}" if t.filas else "")
+        if not t.filas:
+            self.lbl_detalle.configure(text={"procesando": "Procesando… el resultado aparece acá al terminar.",
+                                             "error": f"Error: {t.mensaje}"}.get(t.estado, ""))
 
     def _ordenar(self, col: str) -> None:
         actual, inv = self.orden
         self.orden = (col, not inv if col == actual else False)
-        self._llenar_facturas()
+        self._llenar_tabla()
 
-    def abrir_pdf(self) -> None:
+    def _fila_elegida(self) -> dict | None:
         sel = self.tabla.selection()
-        if not sel or not self.lote_actual:
-            messagebox.showinfo(TITULO, "Elegí una factura de la lista.")
+        return self.filas_vista[int(sel[0])] if sel else None
+
+    def _detalle(self) -> None:
+        f = self._fila_elegida()
+        if not f:
             return
-        for iid in sel[:5]:
-            ruta = self.filas[int(iid)].get("ruta_salida", "")
-            if ruta:
-                _abrir(self._destino(self.lote_actual) / ruta)
+        partes = [f"Factura {f['numero']}", f.get("cliente", ""), f.get("sucursal", ""),
+                  f"$ {f['importe']}" if f.get("importe") else ""]
+        texto = "  ·  ".join(p for p in partes if p)
+        texto += f"\nDocumentos: {f.get('documentos_asociados') or 'ninguno'}"
+        if f.get("motivo"):
+            texto += f"\n{'⚠ Problema' if _clase(f) == 'Con problemas' else 'Observación'}: {f['motivo']}"
+        self.lbl_detalle.configure(text=texto, text_color=ROJO if _clase(f) == "Con problemas" else "#333")
 
-    def abrir_resultado(self) -> None:
-        if self.lote_actual:
-            _abrir(self._destino(self.lote_actual))
+    def _abrir_pdf(self) -> None:
+        f = self._fila_elegida()
+        if f and f.get("ruta_salida") and self.seleccion:
+            _abrir(self.salida / self.seleccion / f["ruta_salida"])
 
-    def abrir_indice(self) -> None:
-        if self.lote_actual:
-            _abrir(self._destino(self.lote_actual) / "indice.csv")
+    def _abrir_resultado(self) -> None:
+        if self.seleccion:
+            _abrir(self.salida / self.seleccion)
+
+    def _abrir_indice(self) -> None:
+        if self.seleccion:
+            _abrir(self.salida / self.seleccion / "indice.csv")
+
+    def _procesar_ahora(self) -> None:
+        if self.seleccion:
+            self._encolar(self.seleccion)
+            self._dibujar_tandas()
+            self._actualizar_cabecera()
+            self._arrancar()
+
+    def _rehacer(self) -> None:
+        if self.seleccion and messagebox.askyesno(
+                TITULO, f"¿Rehacer los PDF de «{self.seleccion}»?\nLos escaneos originales no se tocan."):
+            t = self.tandas[self.seleccion]
+            if t.estado != "procesando":
+                t.estado = "pendiente"
+            self._encolar(self.seleccion, forzar=True)
+            self._dibujar_tandas()
+            self._arrancar()
+
+    # ================= buscador general =================
+    def _armar_busqueda(self) -> None:
+        v = self.vista_busqueda = ctk.CTkFrame(self.der, fg_color="transparent")
+        top = ctk.CTkFrame(v, fg_color="transparent")
+        top.pack(fill="x", padx=18, pady=(14, 4))
+        self.lbl_busqueda = ctk.CTkLabel(top, text="", font=(FUENTE, 18, "bold"), anchor="w")
+        self.lbl_busqueda.pack(side="left")
+        ctk.CTkButton(top, text="✕  Cerrar búsqueda", width=140, height=30, fg_color="white", text_color="#333",
+                      border_width=1, border_color="#cfd8dc", hover_color=GRIS_CLARO,
+                      command=self._cerrar_busqueda).pack(side="right")
+        self.lbl_busqueda_sub = ctk.CTkLabel(v, text="", font=(FUENTE, 12), text_color=GRIS, anchor="w")
+        self.lbl_busqueda_sub.pack(fill="x", padx=18)
+        self.resultados = ctk.CTkScrollableFrame(v, fg_color="transparent")
+        self.resultados.pack(fill="both", expand=True, padx=10, pady=(6, 10))
+
+    def _tecla_global(self, evento) -> None:
+        if evento.keysym in ("Return", "Escape"):
+            return
+        if self._busqueda_pendiente:  # busca al dejar de escribir, sin tener que apretar Enter
+            self.after_cancel(self._busqueda_pendiente)
+        self._busqueda_pendiente = self.after(450, self._buscar_global)
+
+    def _todas_las_facturas(self) -> list[tuple[str, dict]]:
+        """(tanda, fila del índice) de todas las tandas de la carpeta de resultados."""
+        out = []
+        if not self.salida.is_dir():
+            return out
+        for d in sorted(self.salida.iterdir(), key=lambda p: p.name.lower()):
+            indice = d / "indice.csv"
+            if not indice.is_file():
+                continue
+            mtime = indice.stat().st_mtime
+            if self._indices.get(d.name, (None,))[0] != mtime:
+                self._indices[d.name] = (mtime, _leer_indice(d))
+            out += [(d.name, f) for f in self._indices[d.name][1]]
+        return out
+
+    @staticmethod
+    def _coincide(f: dict, consulta: str) -> str | None:
+        """Devuelve qué coincidió ("factura", "documento", "texto"…) o None."""
+        q = consulta.strip().lower()
+        digitos = re.sub(r"\D", "", q)
+        if digitos and re.fullmatch(r"[\d\s.\-/]+", q):  # se buscó un número
+            d = digitos.lstrip("0") or "0"
+            if len(d) < 3:
+                return None
+            if re.sub(r"\D", "", f.get("numero", "")).endswith(d):
+                return "factura"
+            for campo, que in (("documentos_asociados", "documento"), ("numero_anotado_por_cliente", "documento"),
+                               ("orden_compra", "orden de compra")):
+                for num in re.findall(r"\d[\d\-./]*\d|\d", f.get(campo, "")):
+                    n = re.sub(r"\D", "", num)
+                    if n.endswith(d) or (len(d) >= 6 and d in n):
+                        return que
+            if re.sub(r"\D", "", f.get("importe", "")) == digitos:
+                return "importe"
+            return None
+        texto = " ".join(f.values()).lower()
+        return "texto" if all(p in texto for p in q.split()) else None
+
+    def _buscar_global(self) -> None:
+        self._busqueda_pendiente = None
+        consulta = self.caja_global.get().strip()
+        if not consulta:
+            self._cerrar_busqueda()
+            return
+        encontradas = []
+        for tanda, f in self._todas_las_facturas():
+            como = self._coincide(f, consulta)
+            if como:
+                encontradas.append((tanda, f, como))
+        encontradas.sort(key=lambda x: (x[2] != "factura", x[1].get("fecha", ""), x[1].get("cliente", "").lower()))
+        self.vacio.pack_forget()
+        self.res.pack_forget()
+        self.vista_busqueda.pack(fill="both", expand=True)
+        self.lbl_busqueda.configure(text=f"🔎  «{consulta}»")
+        maximo = 40
+        sub = (f"{len(encontradas)} facturas encontradas" if len(encontradas) != 1 else "1 factura encontrada")
+        if len(encontradas) > maximo:
+            sub += f" (se muestran las primeras {maximo}: escribí algo más preciso)"
+        if not encontradas:
+            sub = ("No se encontró nada. Probá con el número sin ceros adelante (por ejemplo 45570), "
+                   "el número del parte o del RECADV, la orden de compra o el nombre de la sucursal.")
+        self.lbl_busqueda_sub.configure(text=sub)
+        for w in self.resultados.winfo_children():
+            w.destroy()
+        for tanda, f, como in encontradas[:maximo]:
+            self._tarjeta_resultado(tanda, f, como, consulta)
+        self.resultados._parent_canvas.yview_moveto(0)
+
+    def _tarjeta_resultado(self, tanda: str, f: dict, como: str, consulta: str) -> None:
+        clase = _clase(f)
+        color, fondo, texto = {"Con problemas": (ROJO, ROJO_CLARO, "Revisar"),
+                               "Sin documentos": (AMARILLO, AMARILLO_CLARO, "Sin documentos"),
+                               "Con documentos": (VERDE, VERDE_CLARO, "Completa")}[clase]
+        borde = ctk.CTkFrame(self.resultados, fg_color="white", corner_radius=12, border_width=1,
+                             border_color="#dfe3e1")
+        borde.pack(fill="x", padx=6, pady=5)
+        c = ctk.CTkFrame(borde, fg_color="transparent")  # contenido separado del borde (no lo tapa)
+        c.pack(fill="x", padx=3, pady=(2, 10))
+        fila = ctk.CTkFrame(c, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(10, 0))
+        ctk.CTkLabel(fila, text=f"🧾  Factura {f.get('numero', '')}", font=(FUENTE, 16, "bold")).pack(side="left")
+        ctk.CTkLabel(fila, text=f"  {texto}  ", text_color=color, fg_color=fondo, corner_radius=9,
+                     font=(FUENTE, 11, "bold"), height=22).pack(side="left", padx=10)
+        if como not in ("factura", "texto"):
+            ctk.CTkLabel(fila, text=f"encontrada por {como}", font=(FUENTE, 11), text_color=AZUL).pack(side="left")
+        ruta = self.salida / tanda / f["ruta_salida"] if f.get("ruta_salida") else None
+        ctk.CTkButton(fila, text="Ver en la tanda", width=120, height=30, fg_color="white", text_color="#333",
+                      border_width=1, border_color="#cfd8dc", hover_color=GRIS_CLARO,
+                      command=lambda: self._ir_a_factura(tanda, f.get("numero", ""))).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(fila, text="📄  Abrir PDF", width=120, height=30, fg_color=VERDE, hover_color=VERDE_OSC,
+                      state="normal" if ruta else "disabled",
+                      command=lambda: ruta and _abrir(ruta)).pack(side="right")
+
+        fecha = f.get("fecha", "")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
+            fecha = f"{fecha[8:]}/{fecha[5:7]}/{fecha[:4]}"
+        datos = [fecha, f.get("cliente", ""), f.get("sucursal", ""),
+                 f"$ {f['importe']}" if f.get("importe") else "",
+                 f"OC {f['orden_compra']}" if f.get("orden_compra") else "", f"Tanda: {tanda}"]
+        ctk.CTkLabel(c, text="  ·  ".join(x for x in datos if x), font=(FUENTE, 12), text_color=GRIS,
+                     anchor="w").pack(fill="x", padx=16)
+
+        docs = [d.strip() for d in f.get("documentos_asociados", "").split("|") if d.strip()]
+        q = re.sub(r"\D", "", consulta).lstrip("0")
+        caja = ctk.CTkFrame(c, fg_color="#f7f9f8", corner_radius=8)
+        caja.pack(fill="x", padx=14, pady=(6, 4))
+        if not docs:
+            ctk.CTkLabel(caja, text="Sin remito, parte ni otros documentos asociados.", font=(FUENTE, 12),
+                         text_color=GRIS, anchor="w").pack(fill="x", padx=10, pady=6)
+        for d in docs:
+            dl = d.lower()
+            icono = ("💳" if "nota de cr" in dl or "nota de d" in dl else "📦" if "parte" in dl
+                     else "📋" if "recadv" in dl or "aviso" in dl else "🚚" if "remito" in dl or "comprobante" in dl
+                     else "📎")
+            resaltar = bool(q) and len(q) >= 3 and q in re.sub(r"\D", "", d)
+            ctk.CTkLabel(caja, text=f"{icono}  {d}", anchor="w", font=(FUENTE, 12, "bold" if resaltar else "normal"),
+                         text_color=AZUL if resaltar else "#333").pack(fill="x", padx=10, pady=1)
+        if f.get("numero_anotado_por_cliente"):
+            ctk.CTkLabel(c, text=f"El cliente anotó: {f['numero_anotado_por_cliente']}", font=(FUENTE, 11),
+                         text_color=GRIS, anchor="w").pack(fill="x", padx=16)
+        if f.get("motivo"):
+            ctk.CTkLabel(c, text=("⚠  " if clase == "Con problemas" else "ℹ  ") + f["motivo"], anchor="w",
+                         justify="left", wraplength=850, font=(FUENTE, 12),
+                         text_color=ROJO if clase == "Con problemas" else GRIS).pack(fill="x", padx=16)
+
+    def _ir_a_factura(self, tanda: str, numero: str) -> None:
+        if tanda not in self.tandas:
+            messagebox.showinfo(TITULO, f"La tanda «{tanda}» ya no está en la carpeta de escaneos.\n"
+                                        "Abrí la carpeta de resultados para ver sus PDF.")
+            return
+        self._mostrar_tanda(tanda)
+        self._filtrar("Todas")
+        for i, f in enumerate(self.filas_vista):
+            if f.get("numero") == numero:
+                self.tabla.selection_set(str(i))
+                self.tabla.see(str(i))
+                break
+
+    def _cerrar_busqueda(self) -> None:
+        if self.caja_global.get():
+            self.caja_global.delete(0, "end")
+        self.focus_set()
+        self._mostrar_tanda(self.seleccion)
+
+    # ================= agregar archivos =================
+    def _resaltar_zona(self, si: bool) -> None:
+        self.zona.configure(border_color=VERDE if si else "#a5d6a7", fg_color=VERDE_CLARO if si else "white")
+
+    def _soltar(self, evento) -> None:
+        self._resaltar_zona(False)
+        self._importar([Path(p) for p in self.tk.splitlist(evento.data)])
+
+    def _elegir_archivos(self) -> None:
+        archivos = filedialog.askopenfilenames(title="Elegir los PDF escaneados", filetypes=[("PDF", "*.pdf")])
+        if archivos:
+            self._importar([Path(a) for a in archivos])
+
+    def _elegir_carpeta_tanda(self) -> None:
+        carpeta = filedialog.askdirectory(title="Elegir la carpeta con los PDF escaneados")
+        if carpeta:
+            self._importar([Path(carpeta)])
+
+    def _importar(self, rutas: list[Path]) -> None:
+        nombre = "".join(c for c in self.nombre_tanda.get().strip() if c not in '<>:"/\\|?*') \
+            or date.today().isoformat()
+        self._estado("📥  Copiando archivos…")
+        threading.Thread(target=self._copiar, args=(rutas, nombre), daemon=True).start()
+
+    def _copiar(self, rutas: list[Path], nombre: str) -> None:
+        """Copia (nunca mueve) los PDF a la carpeta de escaneos. Una carpeta soltada pasa a
+        ser una tanda con su mismo nombre; los PDF sueltos van a la tanda del cuadro «Tanda»."""
+        destinos, copiados, ignorados = [], 0, 0
+        try:
+            for r in rutas:
+                if _dentro(r, self.madre):  # ya está en la carpeta de escaneos: no hace falta copiar
+                    rel = r.resolve().relative_to(self.madre.resolve()).parts
+                    if rel:
+                        destinos.append(rel[0])
+                    continue
+                if r.is_dir():
+                    pdfs = [p for p in r.rglob("*") if _es_pdf(p)]
+                    for p in pdfs:
+                        copiados += _copiar_uno(p, self.madre / r.name / p.relative_to(r))
+                    if pdfs:
+                        destinos.append(r.name)
+                elif _es_pdf(r):
+                    copiados += _copiar_uno(r, self.madre / nombre / r.name)
+                    destinos.append(nombre)
+                else:
+                    ignorados += 1
+            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, "")))
+        except Exception as e:
+            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, str(e))))
+
+    def _copiado(self, destinos: list[str], copiados: int, ignorados: int, error: str) -> None:
+        self._revisar_tandas()
+        if error:
+            self._estado(f"❌  No se pudieron copiar todos los archivos: {error}")
+        else:
+            extra = f" ({ignorados} archivos no eran PDF y se ignoraron)" if ignorados else ""
+            self._estado(f"📥  Se copiaron {copiados} PDF{extra}."
+                         + (" Se procesan ahora." if self.auto.get() and destinos else ""))
+        for d in destinos:
+            t = self.tandas.get(d)
+            # Recién copiados: no hace falta esperar a que «se asienten», se procesan ya.
+            if t and self.auto.get() and t.estado != "procesando" and \
+                    (copiados or t.estado not in ("lista", "problemas")):
+                t.intentada, t.estado = None, "pendiente"
+                self._encolar(d)
+        if destinos:
+            self._mostrar_tanda(destinos[-1])
+        self._dibujar_tandas()
+        self._arrancar()
+
+    # ================= configuración =================
+    def _guardar_preferencias(self) -> None:
+        PREFERENCIAS.write_text(json.dumps({"madre": str(self.madre), "salida": str(self.salida),
+                                            "auto": self.auto.get()}, ensure_ascii=False, indent=1),
+                                encoding="utf-8")
+
+    def _cambio_auto(self) -> None:
+        self._guardar_preferencias()
+        if self.auto.get():
+            self._estado("Procesamiento automático activado: lo nuevo se procesa solo.")
+            for t in self.tandas.values():
+                if t.estado == "pendiente":
+                    self._encolar(t.nombre)
+            self._dibujar_tandas()
+            self._arrancar()
+        else:
+            self._estado("Procesamiento automático desactivado: usá «Procesar ahora» en cada tanda.")
+
+    def _configurar(self) -> None:
+        v = ctk.CTkToplevel(self, fg_color=FONDO)
+        v.title("Carpetas")
+        v.geometry("640x300")
+        v.transient(self)
+        v.after(150, lambda: (v.lift(), v.focus_force(), v.grab_set()))
+        variables = {}
+        for i, (clave, titulo, valor) in enumerate((
+                ("madre", "Carpeta de escaneos (cada subcarpeta es una tanda)", self.madre),
+                ("salida", "Carpeta de resultados", self.salida))):
+            ctk.CTkLabel(v, text=titulo, font=(FUENTE, 13, "bold"), anchor="w").grid(
+                row=2 * i, column=0, columnspan=2, sticky="w", padx=18, pady=(16 if i == 0 else 10, 2))
+            var = variables[clave] = ctk.StringVar(value=str(valor))
+            ctk.CTkEntry(v, textvariable=var, width=470).grid(row=2 * i + 1, column=0, padx=(18, 6), sticky="ew")
+            ctk.CTkButton(v, text="Cambiar…", width=100, fg_color=VERDE, hover_color=VERDE_OSC,
+                          command=lambda x=var: x.set(filedialog.askdirectory(parent=v, initialdir=x.get())
+                                                      or x.get())).grid(row=2 * i + 1, column=1, padx=(0, 18))
+        inicio = ctk.BooleanVar(value=self._acceso_inicio().exists())
+        ctk.CTkCheckBox(v, text="Abrir el clasificador al iniciar Windows (para que procese solo)",
+                        variable=inicio, fg_color=VERDE, hover_color=VERDE_OSC).grid(
+            row=4, column=0, columnspan=2, sticky="w", padx=18, pady=(18, 0))
+
+        def guardar():
+            madre, salida = Path(variables["madre"].get()), Path(variables["salida"].get())
+            if _dentro(salida, madre):
+                messagebox.showwarning(TITULO, "La carpeta de resultados no puede estar dentro de la de escaneos.",
+                                       parent=v)
+                return
+            self.madre, self.salida = madre, salida
+            for c in (madre, salida):
+                try:
+                    c.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    pass
+            self._guardar_preferencias()
+            self._inicio_windows(inicio.get())
+            self.tandas.clear()
+            v.destroy()
+            self._revisar_tandas()
+
+        ctk.CTkButton(v, text="Guardar", fg_color=VERDE, hover_color=VERDE_OSC, command=guardar).grid(
+            row=5, column=1, padx=18, pady=20, sticky="e")
+        v.grid_columnconfigure(0, weight=1)
+
+    @staticmethod
+    def _acceso_inicio() -> Path:
+        return Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup" / f"{TITULO}.lnk"
+
+    def _inicio_windows(self, activar: bool) -> None:
+        acceso = self._acceso_inicio()
+        if not activar:
+            if acceso.exists():
+                acceso.unlink()
+            return
+        if acceso.exists() or sys.platform != "win32":
+            return
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{acceso}');"
+              f"$s.TargetPath='{pythonw}';$s.Arguments='-m clasificador.app';"
+              f"$s.WorkingDirectory='{RAIZ}';$s.Save()")
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=0x08000000, check=False)
+
+    # ================= utilidades =================
+    def _estado(self, texto: str) -> None:
+        self.lbl_estado.configure(text=texto)
+
+    def _registro(self, texto: str) -> None:
+        self.txt_registro.insert("end", texto.rstrip() + "\n")
+        self.txt_registro.see("end")
+
+    @staticmethod
+    def _poner(caja: ctk.CTkTextbox, texto: str) -> None:
+        caja.delete("1.0", "end")
+        caja.insert("1.0", texto)
+
+    def _cerrar(self) -> None:
+        if self.trabajando and not messagebox.askyesno(
+                TITULO, f"Se está procesando «{self.trabajando}». Si cerrás ahora, se va a procesar de nuevo "
+                        "la próxima vez que abras el programa.\n\n¿Cerrar igual?"):
+            return
+        self.destroy()
 
 
 def main() -> None:
     if sys.stdout is None:  # con pythonw no hay consola
         sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    try:  # letra nítida en pantallas con escala
-        import ctypes
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
-    raiz = tk.Tk()
-    estilo = ttk.Style(raiz)
-    if "vista" in estilo.theme_names():
-        estilo.theme_use("vista")
-    estilo.configure("Treeview", rowheight=24)
-    App(raiz)
-    raiz.mainloop()
+    ctk.set_appearance_mode("light")
+    ctk.set_default_color_theme("green")
+    App().mainloop()
 
 
 if __name__ == "__main__":

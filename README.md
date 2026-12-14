@@ -25,8 +25,9 @@ archivo de texto que explica cada caso.
 
 ```
 Salida/<lote>/
-  Con documentos/   0012-000NNNNN.pdf   factura (ORIGINAL antes que DUPLICADO) + documentos, derechos
-  Sin documentos/   0012-000NNNNN.pdf   solo la factura
+  2026-03-10/                 un día (fecha de la factura)
+    CENCOSUD S.A/             un cliente
+      0012-000NNNNN.pdf       factura (ORIGINAL antes que DUPLICADO) + sus documentos, derechos
   Otros/            facturas con problemas, documentos sin asociar, listados
                     + "LEEME - Problemas de cada factura.txt"
   indice.csv        una fila por factura (se abre directo con Excel)

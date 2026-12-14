@@ -14,6 +14,9 @@ from .exportar import exportar
 from .reportar import escribir_indice, escribir_leeme, escribir_log
 
 MANIFIESTO = ".manifiesto.json"
+# Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
+# 2: facturas sin problemas en Día / Cliente (antes "Con documentos" / "Sin documentos").
+VERSION_SALIDA = 2
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -69,7 +72,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
 
     hashes = sorted(e.hash for e in entradas)
     manifiesto = _leer_json(destino / MANIFIESTO)
-    if not forzar and manifiesto.get("hashes") == hashes:
+    if not forzar and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA:
         aviso(f"El lote \"{lote}\" ya está procesado y no cambió: no se hace nada (usar --forzar para rehacerlo).")
         return None, destino
 
@@ -94,7 +97,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     creados.append(escribir_log(paginas, res, rutas, destino, extra))
 
     _escribir_json(destino / MANIFIESTO, {
-        "lote": lote, "entrada": str(entrada), "hashes": hashes,
+        "lote": lote, "entrada": str(entrada), "hashes": hashes, "version_salida": VERSION_SALIDA,
         "archivos": sorted(str(p.relative_to(destino)) for p in creados),
     })
     for e in entradas:

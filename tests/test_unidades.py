@@ -122,9 +122,16 @@ def test_agrupar_casos_de_la_muestra(tipos):
     ]
     res = agrupar(paginas, tipos, PISTAS)
     g = {x.numero: x for x in res.grupos}
-    assert list(g) == ["0012-00016380", "0012-00031404", "0012-00035190", "0012-00036809",
-                       "0012-00044301", "0012-00022245", "0012-00034787"]
+    # Sin fecha ni cliente, quedan ordenadas por número (el orden es día, cliente, número).
+    assert list(g) == ["0012-00016380", "0012-00022245", "0012-00031404", "0012-00034787",
+                       "0012-00035190", "0012-00036809", "0012-00044301"]
     assert not g["0012-00016380"].problemas and len(g["0012-00016380"].documentos) == 1
+    # Con fecha, manda el día y después el cliente
+    a = _fac("3_0001.pdf", "0012-00000002"); a.fecha, a.cliente = "2026-01-02", "ZETA"
+    b = _fac("3_0002.pdf", "0012-00000003"); b.fecha, b.cliente = "2026-01-01", "ZETA"
+    c = _fac("3_0003.pdf", "0012-00000001"); c.fecha, c.cliente = "2026-01-02", "ALFA"
+    assert [x.numero for x in agrupar([a, b, c], tipos, PISTAS).grupos] == [
+        "0012-00000003", "0012-00000001", "0012-00000002"]
     # ORIGINAL primero; las dos hojas del comprobante forman un solo documento
     assert [p.copia for p in g["0012-00031404"].copias] == ["ORIGINAL", "DUPLICADO"]
     assert len(g["0012-00031404"].documentos) == 1 and len(g["0012-00031404"].documentos[0].paginas) == 2

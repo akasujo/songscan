@@ -38,3 +38,8 @@ invalidar la caché.
   justo después de esa factura, se asocia sin mandar a Otros, pero queda anotado
   (`tolerar_digito_faltante` en `config.yaml`).
 - `indice.csv` usa `;` como separador y BOM UTF-8, para que Excel en castellano lo abra directo.
+- Salida (decidido por el usuario, reemplaza "Con documentos / Sin documentos" de la especificación):
+  facturas sin problemas en `<lote>/<AAAA-MM-DD>/<Cliente>/`; las que hay que revisar siguen en `Otros`.
+  Índice y app ordenados por día y luego cliente. Si se cambia la forma de las carpetas, subir
+  `VERSION_SALIDA` en `clasificador/procesar.py` (las tandas ya procesadas se rehacen solas).
+- App de escritorio: `clasificador/app.py` (customtkinter + tkinterdnd2), `abrir_clasificador.bat`.

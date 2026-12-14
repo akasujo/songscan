@@ -27,15 +27,26 @@
    - No hace falta separar en "con parte" y "sin parte": el programa clasifica por contenido.
 2. Abrir el acceso directo **"Clasificador de comprobantes"** del escritorio (lo crea `instalar.bat`;
    también se abre con `abrir_clasificador.bat`). En la ventana:
-   - A la izquierda están las tandas con su estado. Elegir una y tocar **Procesar seleccionadas**,
-     o **Procesar todas las pendientes**. La barra de abajo muestra el avance (unos 2-3 segundos por página).
-   - **Nueva tanda desde archivos…** copia los PDF elegidos a una tanda nueva (los originales no se tocan).
-   - A la derecha aparecen las facturas: rojo = con problemas, amarillo = sin documentos.
-     **Doble clic abre el PDF.** Las pestañas *Problemas y avisos* y *Registro* muestran el LEEME y el log.
+   - **Arrastrar los PDF (o una carpeta entera) a la ventana**, o usar *Elegir archivos…*. Se copian a
+     la carpeta de escaneos (los originales no se tocan): los PDF sueltos van a la tanda del cuadro
+     *Tanda* (por defecto, la fecha de hoy); una carpeta se convierte en una tanda con su nombre.
+   - Con **Procesar automáticamente** prendido, lo nuevo se procesa solo. Eso incluye lo que el escáner
+     guarde directo en la carpeta de escaneos: se espera a que los archivos dejen de cambiar unos segundos.
+   - A la izquierda, cada tanda muestra su estado: *Procesando 40%*, *Lista*, *N para revisar*…
+   - A la derecha, el resultado: los totales (tocando uno se filtra la lista) y las facturas.
+     Rojo = con problemas, amarillo = sin documentos. Al elegir una factura se ve abajo el motivo;
+     **doble clic abre el PDF**. Las pestañas *Problemas y avisos* y *Registro* muestran el LEEME y el log.
+   - En **⚙ Carpetas** se cambian las carpetas y se puede marcar que el programa se abra al iniciar
+     Windows, para que procese solo todo el día.
 
    Sin ventana: doble clic en **`procesar.bat`** procesa todas las subcarpetas nuevas o que cambiaron.
 3. Revisar en la carpeta de salida, dentro de la carpeta del lote:
-   - `Con documentos` y `Sin documentos`: un PDF por factura, con el número como nombre.
+   - Una carpeta por **día** (fecha de la factura) y dentro una por **cliente**, con un PDF por
+     factura que lleva el número como nombre. Si tiene documentos (parte, remito, RECADV, nota de
+     crédito) van en el mismo PDF, después de la factura.
+   - **Buscar:** en la barra de arriba de la ventana se escribe el número de factura (sin ceros
+     adelante, por ejemplo `45570`), el de un parte, RECADV o remito, la orden de compra o la sucursal.
+     Busca en todas las tandas y muestra cada factura con sus documentos y el botón para abrir el PDF.
    - **`Otros`**: lo que hay que mirar a mano, con el archivo **"LEEME - Problemas de cada factura.txt"**
      que explica cada caso.
    - `indice.csv`: se abre con Excel. Tiene una fila por factura con fecha, importe, cliente, documentos y estado.
