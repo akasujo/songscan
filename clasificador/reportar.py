@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from .agrupar import Resultado
+from .catalogo import numero_corto
 from .modelos import TIPOS_NC, Documento, Grupo, Pagina
 
 COLUMNAS = [
@@ -63,14 +64,17 @@ def _notas_dentro(g: Grupo) -> str:
 
 
 def remitos(g: Grupo) -> list[str]:
-    """Remitos de la operación: los que lista la factura y los escaneados con ella, sin repetir."""
+    """Remitos de la operación: los que lista la factura (con el número completo si se escaneó) y los
+    escaneados con ella, sin repetir."""
+    escaneados = {numero_corto(d.principal.numero_propio): d.principal.numero_propio for d in g.documentos
+                  if d.principal.tipo.startswith("remito") and d.principal.numero_propio}
     out: list[str] = []
     for p in g.copias:
-        out += [r for r in p.remitos if r not in out]
-    for d in g.documentos:
-        p = d.principal
-        if p.tipo.startswith("remito") and p.numero_propio and p.numero_propio not in out:
-            out.append(p.numero_propio)
+        for r in p.remitos:
+            n = escaneados.get(numero_corto(r), r)
+            if n not in out:
+                out.append(n)
+    out += [n for n in escaneados.values() if n not in out]
     return out
 
 

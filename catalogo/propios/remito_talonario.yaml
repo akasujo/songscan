@@ -1,0 +1,22 @@
+# Remito preimpreso de talonario ("R  N° 00001-00042830", con CAI), con las cantidades escritas a mano.
+# No dice a qué factura pertenece: se escanea justo después de ella (p. ej. entregas a INC).
+id: remito_talonario
+nombre: Remito (talonario)
+rotaciones_esperadas: [0]
+hojas_max: 1
+
+identificar:
+  requiere: ["remito"]
+  alguna: ["remitimos a usted", "recibi conforme", "transportista", "no valido como factura",
+           "fecha de vencimiento", "song"]
+  minimo: 3
+
+campos:
+  numero_propio:
+    regex: 'N\W{0,4}(0{0,4}1\s*-\s*[0-9OoSIl]{8})'
+    formato: remito
+
+vincular:
+  - por: orden_escaneo
+    es_lo_normal: true
+    motivo_ilegible: "Remito de talonario {numero_propio}: no dice la factura; va con la escaneada justo antes."

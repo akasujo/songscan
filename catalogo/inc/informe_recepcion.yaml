@@ -1,0 +1,21 @@
+# INC S.A. (Carrefour), centro de distribución: "INFORME DE RECEPCION" e "INFORME RECHAZO/DEVOLUCION DE
+# RECEPCION" (impresos de costado). Nombran el remito de talonario, no la factura: van con la factura
+# escaneada justo antes.
+id: inc_informe_recepcion
+nombre: Informe de Recepción (INC)
+cliente: INC
+rotaciones_esperadas: [90, 270, 0]
+hojas_max: 3
+
+identificar:
+  alguna: ["informe de recepcion", "informe rechazo", "rechazo/devolucion de recepcion", "ref.prov"]
+  minimo: 1
+
+campos:
+  numero_propio:
+    regex: 'INFORME\s*DE\s*RECEPCION\s*N\W*(\d{6,10})'
+
+vincular:
+  - por: orden_escaneo
+    es_lo_normal: true
+    motivo_ilegible: "Informe de INC: va con la factura escaneada justo antes (nombra el remito, no la factura)."

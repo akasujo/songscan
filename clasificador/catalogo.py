@@ -230,12 +230,26 @@ def cifras(txt: str) -> list[float]:
     return [normalizar_cantidad_coma(t) for t in tokens]
 
 
+def normalizar_remito(crudo: str) -> Optional[str]:
+    """Número de remito propio: "R0001500003292" o "R 0015-00003292" -> "0015-00003292". El punto de venta
+    de los remitos no es el de las facturas, así que no se corrige con la lista de puntos de venta."""
+    d = re.sub(r"\D", "", crudo.translate(_CORRECCION_DIGITOS))
+    if len(d) < 9 or not int(d[-8:]):
+        return None
+    return f"{int(d[:-8]):04d}-{d[-8:]}"
+
+
+def numero_corto(numero: str) -> str:
+    """"0015-00003292" -> "3292": así figuran los remitos en la factura."""
+    return str(int(re.sub(r"\D", "", numero)[-8:] or 0))
+
+
 def orden_de_compra(bloque: str) -> Optional[str]:
     """Número de la orden de compra en las líneas que siguen al rótulo "ORDEN DE COMPRA" de la factura.
     El número va a la derecha y el OCR lo pone en una de las 2 o 3 líneas siguientes, junto al CUIT del
-    cliente: se sacan CUIT y fechas y se toma el número de 8 a 12 cifras que más se repite."""
+    cliente: se sacan CUIT y fechas y se toma el número de 5 a 12 cifras que más se repite."""
     t = re.sub(r"\b\d{2}-\d{8}-\d\b|\d{1,2}/\d{1,2}/\d{2,4}", " ", bloque)
-    nums = re.findall(r"(?<![\d\-/.,])(\d{8,12})(?![\d\-/.,])", t)
+    nums = re.findall(r"(?<![\d\-/.,])(\d{5,12})(?![\d/.,]|-\d)", t)
     if not nums:
         return None
     return max(dict.fromkeys(nums), key=nums.count)
@@ -268,6 +282,12 @@ def extraer(texto: str, campos: list[Campo], puntos_de_venta: list[int]) -> dict
             out[c.nombre] = normalizar_cantidad_coma(crudo)
         elif c.formato == "cifras":
             out[c.nombre] = cifras(crudo)
+        elif c.formato == "remito":
+            out[c.nombre] = normalizar_remito(crudo)
+        elif c.formato == "numeros":
+            # Números cortos separados por guiones: "3292-3312-3373-3346-" (los remitos que lista la factura).
+            out[c.nombre] = [str(int(n)) for n in re.findall(r"\d+", crudo.translate(_CORRECCION_DIGITOS))
+                             if int(n)]
         elif c.formato == "orden_compra":
             out[c.nombre] = orden_de_compra(crudo)
         elif c.formato == "comprobantes":

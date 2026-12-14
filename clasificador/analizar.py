@@ -69,6 +69,10 @@ def _aplicar_extra(p: Pagina, texto: str, tipo: TipoDocumento | None, cfg: Confi
     if p.es_nota and datos.get("factura_ref"):
         p.factura_ref = datos["factura_ref"]
         p.ref_crudo = datos.get("factura_ref_crudo")
+        d = re.sub(r"\D", "", p.ref_crudo or "")
+        if len(d) == 12 and d.startswith("00012"):
+            # "FAC A000120002045": el sistema imprime el número cortado (falta el último dígito de 20451).
+            p.factura_ref, p.ref_cortada = None, f"0012-{d[5:]}"
 
 
 def _cuit_cliente(texto: str, cfg: Config) -> str | None:
@@ -195,6 +199,6 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
                 p.numero_propio = cod
                 break
     p.confianza = 0.8 if p.factura_ref else 0.3
-    if tipo.documento_de_recepcion and not p.factura_ref:
+    if tipo.documento_de_recepcion and not p.factura_ref and campo_ref is not None:
         p.avisos.append("No se pudo leer el número de factura del documento")
     return p

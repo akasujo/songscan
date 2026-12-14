@@ -1,0 +1,24 @@
+# Orden de compra impresa de Corporación Afiliada del Sur ("Orden de compra STX 37620"). Se escanea con
+# su factura y sus remitos; se asocia por el número de orden de compra, que figura en la factura y en
+# los remitos ("OC: 37620").
+id: orden_compra_corporacion
+nombre: Orden de compra
+cliente: Corporación Afiliada del Sur
+rotaciones_esperadas: [0]
+hojas_max: 4
+
+identificar:
+  alguna: ["orden de compra stx", "corporacion afiliada del sur orden de compra", "entrega: stx"]
+  minimo: 1
+
+campos:
+  orden_compra:
+    regex: 'Orden\s*de\s*compra\s*STX\s*(\d{3,12})'
+  # Las hojas de una misma orden se unen por este número.
+  numero_propio:
+    regex: 'Orden\s*de\s*compra\s*(STX\s*\d{3,12})'
+
+vincular:
+  - por: orden_compra
+  - por: orden_escaneo
+    motivo_ilegible: "La orden de compra {numero_propio} no coincide con la de ninguna factura del lote: se asoció por orden de escaneo, hay que confirmarlo."

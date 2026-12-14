@@ -54,6 +54,7 @@ class Pagina:
     otro: bool = False                   # no forma parte de una operación (p. ej. listado)
     factura_ref: Optional[str] = None    # número de factura que figura en el documento
     ref_crudo: Optional[str] = None      # texto tal como se leyó
+    ref_cortada: Optional[str] = None    # factura de una NC/ND impresa sin el último dígito: "0012-0002045"
     numero_propio: Optional[str] = None  # N° del propio documento (parte, RECADV, etc.)
     sucursal: Optional[str] = None
     hoja: Optional[str] = None

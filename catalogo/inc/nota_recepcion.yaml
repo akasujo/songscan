@@ -1,0 +1,27 @@
+# INC S.A. (Carrefour): "NOTA DE RECEPCION". Anota la factura como remito: "Remito R 0012-00049479".
+id: inc_nota_recepcion
+nombre: Nota de Recepción (INC)
+cliente: INC
+documento_de_recepcion: true
+rotaciones_esperadas: [0, 90, 270]
+hojas_max: 2
+
+identificar:
+  requiere: ["nota de recepcion"]
+  alguna: ["inc s.a", "registro:", "orden de compra:", "fecha recepcion"]
+  minimo: 1
+
+campos:
+  factura_ref:
+    regex: 'Remito\s*R?\s*([0-9OoSIl]{4,5}\s*-\s*[0-9OoSIl]{8})'
+    formato: comprobante
+  numero_propio:
+    regex: '\bRecepcion\s*:\s*(\d{6,10})'
+  fecha_doc:
+    regex: 'Fecha\s*Recepcion\s*:?\s*(\d{2}-\d{2}-\d{4})'
+
+vincular:
+  - por: factura_ref
+  - por: orden_escaneo
+    motivo_ilegible: "La nota de recepción de INC está ilegible: se asoció por orden de escaneo, hay que confirmarlo."
+    motivo_distinto: "INC anotó otro número de factura en la nota de recepción ({ref})."

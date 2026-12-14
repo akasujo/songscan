@@ -80,8 +80,20 @@ invalidar la caché.
   (no es `propio: true`, se trata como documento) y campo `remitos` de la factura. Se asocia por la factura
   que indica el remito o, si no se lee, por la factura que lo lista; si las dos dicen cosas distintas, a
   revisar. Columna `remitos` del índice (lista de la factura + escaneados), buscable en la ventana.
-  Las expresiones son PROVISORIAS hasta tener remitos y facturas de ejemplo del cliente.
-- Orden de compra de la factura: formato `orden_compra` (número de 8 a 12 cifras en las 3 líneas que
+  Ajustado con los escaneos reales de Corporación: el remito del sistema ("Remito: R0001500003292",
+  punto de venta 0015) NO trae la factura, trae "OC: N" y "Cantidad de Mercaderia"; la factura lista los
+  remitos por sus últimas cifras ("3292-3312-3373-" antes de "ENTREGAR EN"). Se asocia por la lista de la
+  factura y, si no figura, por la orden de compra (única en el lote); si tampoco, por orden de escaneo y a
+  revisar. Las cantidades de los remitos se suman contra CANT. MERCADERIA. Remito que la factura nombra y
+  no se escaneó: observación. La OC de Corporación ("Orden de compra STX 37075") es otro documento
+  (`catalogo/otros/orden_compra_corporacion.yaml`) y se asocia por OC.
+- Remito de talonario ("R N° 00001-00042830", `remito_talonario.yaml`) e informes de recepción de INC
+  (`catalogo/inc/`): no traen la factura; van por orden de escaneo con `es_lo_normal: true` (observación,
+  no Otros). La nota de recepción de INC trae "Remito R 0012-000NNNNN" y se asocia por ese número.
+- NC/ND de Tango con la factura impresa sin el último dígito ("FAC A000120002045"): se guarda como
+  `ref_cortada` y se asocia a la única factura del lote que empieza así (`numero_incompleto`); si hay
+  varias, a revisar.
+- Orden de compra de la factura: formato `orden_compra` (número de 5 a 12 cifras en las 3 líneas que
   siguen al rótulo, sin CUIT ni fechas). Con las muestras: 51 de 53 facturas.
 - Tango (`clasificador/tango.py`): solo lectura del último `.xlsx` en `<salida>/Tango/`. Si cambia
   el Excel, las tandas se rehacen (firma en el manifiesto). Un importe distinto es observación, no Otros.

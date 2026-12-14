@@ -18,7 +18,7 @@ from .catalogo import firma_de_tipo
 from .config import Config
 from .modelos import Pagina
 
-VERSION_ANALISIS = 6  # subir cuando cambie el análisis, para invalidar la caché
+VERSION_ANALISIS = 7  # subir cuando cambie el análisis, para invalidar la caché
 # 4: CUIT del cliente leído del texto cuando el QR no se puede leer.
 
 

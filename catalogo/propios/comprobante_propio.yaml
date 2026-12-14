@@ -33,11 +33,13 @@ campos_extra:
   orden_compra:
     regex: 'ORDEN\s*DE\s*COMPRA\s*:?((?:[^\n]*\n?){0,3})'
     formato: orden_compra
-  # Remitos propios de la operación ("REMITO: 0012-00020790", "Remitos: R 0012-00020790 / R 0012-00020791").
-  # PROVISORIO: ajustar con las facturas de ejemplo de Corporación Afiliada del Sur.
+  # Remitos de la operación, en el recuadro de observaciones, justo antes de "ENTREGAR EN". Figuran con los
+  # últimos dígitos y separados por guiones (factura de Corporación Afiliada del Sur):
+  #     29822                      <- orden de compra
+  #     3292-3312-3373-3346-       <- remitos R0001500003292, R0001500003312...
   remitos:
-    regex: '\bREM(?:ITO)?S?\b\.?\s*(?:N[°ºo*.]*\s*)?:?((?:\s*(?:R\s*:?)?\s*(?:[0-9OoSIl]{4,5}\s*[-–]\s*[0-9OoSIl]{8}|\d{12,13})\s*[/,;y|-]?)+)'
-    formato: comprobantes
+    regex: '^[^\n\d]{0,6}((?:\d{3,8}\s?-\s?)+\d{0,8})\s*-?[^\n\d]{0,6}\n(?:[^\n]*\n)?[^\n]*ENTREGAR\s*EN'
+    formato: numeros
   entregar_en:
     regex: 'ENTREGAR\s*EN\s*:?\s*([A-Z0-9 .ÁÉÍÓÚÑ]+?)\s{1,}(?:DESCUENTO|\||$)'
   razon_social:

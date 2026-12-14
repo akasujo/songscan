@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from .catalogo import TipoDocumento
+from .catalogo import TipoDocumento, numero_corto
 from .modelos import TIPOS_NC, Documento, Grupo, Pagina
 
 ORDEN_COPIA = {"ORIGINAL": 0, "DUPLICADO": 1, "TRIPLICADO": 2}
@@ -81,24 +81,50 @@ def _falta_un_digito(crudo: str | None, numero: str) -> bool:
 
 
 
-def _grupo_por_remito(doc: Documento, tipo: TipoDocumento | None, ref: str | None,
-                      por_remito: dict[str, Grupo]) -> tuple[Grupo, str, bool] | None:
-    """La factura que lista este remito (o el remito que nombra el documento). Devuelve el grupo y una
-    observación, si hace falta, y si es dudoso (el remito indica otra factura: va a revisar)."""
-    p = doc.principal
-    nombre = p.tipo_nombre
-    if tipo is not None and tipo.regla_vinculo("remitos_de_la_factura"):
-        g = next((por_remito[q.numero_propio] for q in doc.paginas if q.numero_propio in por_remito), None)
-        if g is not None:
-            if ref and ref != g.numero:
-                return g, (f"{nombre} {p.numero_propio}: figura en la factura {g.numero}, pero indica la "
-                           f"factura {ref}."), True
-            return g, ("" if ref else f"{nombre} {p.numero_propio}: no se leyó su factura; se asoció porque "
-                       "la factura lo nombra."), False
-    if ref and ref in por_remito:  # p. ej. un RECADV que anota el remito en vez de la factura
-        g = por_remito[ref]
-        return g, f"{nombre}: indica el remito {ref}, que figura en la factura {g.numero}.", False
+def _por_numero_cortado(doc: Documento, ctx: Grupo | None, grupos: dict[str, Grupo]
+                        ) -> tuple[Grupo, bool] | None:
+    """Factura de una nota cuyo número de factura salió impreso sin el último dígito. Si hay una sola
+    factura en el lote que empieza así, esa; si hay varias y una es la escaneada justo antes, esa pero
+    dudosa (a revisar); si no, ninguna."""
+    corto = next((q.ref_cortada for q in doc.paginas if q.ref_cortada), None)
+    if not corto:
+        return None
+    pv, nro = corto.split("-")
+    candidatas = [g for n, g in grupos.items() if n.startswith(pv + "-") and n.split("-")[1][:-1] == nro]
+    if len(candidatas) == 1:
+        return candidatas[0], False
+    if ctx in candidatas:
+        return ctx, True
     return None
+
+
+def _grupo_por_remito(doc: Documento, tipo: TipoDocumento | None, ref: str | None,
+                      por_remito: dict[str, Grupo], por_oc: dict[str, list[Grupo]]
+                      ) -> tuple[Grupo, str, bool] | None:
+    """La factura de un remito propio, que no dice a qué factura pertenece: la que lo lista (con los
+    últimos dígitos) o, si no, la única del lote con su misma orden de compra. Devuelve el grupo, una
+    observación y si es dudoso (el remito indica otra factura: va a revisar)."""
+    if tipo is None:
+        return None
+    p = doc.principal
+    nombre = f"{p.tipo_nombre} {p.numero_propio or ''}".strip()
+    g, como = None, ""
+    if tipo.regla_vinculo("remitos_de_la_factura"):
+        g = next((por_remito[numero_corto(q.numero_propio)] for q in doc.paginas
+                  if q.numero_propio and numero_corto(q.numero_propio) in por_remito), None)
+    if g is None and tipo.regla_vinculo("orden_compra"):
+        oc = next((q.orden_compra for q in doc.paginas if q.orden_compra), None)
+        candidatas = por_oc.get(oc or "", [])
+        if len(candidatas) == 1:
+            g = candidatas[0]
+            # Solo se anota si la factura lista sus remitos y este no está (si no lista ninguno, es lo normal).
+            if tipo.regla_vinculo("remitos_de_la_factura") and any(q.remitos for q in g.copias):
+                como = f"{nombre}: no figura en la factura; se asoció por la orden de compra {oc}."
+    if g is None:
+        return None
+    if ref and ref != g.numero:
+        return g, f"{nombre}: corresponde a la factura {g.numero}, pero indica la factura {ref}.", True
+    return g, como, False
 
 
 def _nota_sola(doc: Documento, ref: str | None, notas: dict[str, Grupo], res: Resultado) -> None:
@@ -114,6 +140,12 @@ def _nota_sola(doc: Documento, ref: str | None, notas: dict[str, Grupo], res: Re
     g.copias.extend(doc.paginas)
     if ref:
         texto = f"Corrige la factura {ref}, que no está en este lote."
+        if texto not in g.observaciones:
+            g.observaciones.append(texto)
+    elif any(q.ref_cortada for q in doc.paginas):
+        corto = next(q.ref_cortada for q in doc.paginas if q.ref_cortada)
+        texto = (f"Corrige la factura {corto}… (el número sale impreso sin el último dígito), que no está en "
+                 "este lote.")
         if texto not in g.observaciones:
             g.observaciones.append(texto)
     elif not g.problemas:
@@ -157,10 +189,14 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
 
     # Remitos que lista cada factura: un remito (o un documento que nombra un remito) se asocia por ahí.
     por_remito: dict[str, Grupo] = {}
+    por_oc: dict[str, list[Grupo]] = {}
     for g in res.grupos:
         for q in g.copias:
             for r in q.remitos:
-                por_remito.setdefault(r, g)
+                por_remito.setdefault(numero_corto(r), g)
+        oc = next((q.orden_compra for q in g.copias if q.orden_compra), None)
+        if oc and not g.es_nota:
+            por_oc.setdefault(oc, []).append(g)
 
     # 2. Documentos (incluidas notas de crédito y débito propias), con sus hojas unidas.
     for doc, ctx in _unir_hojas(pendientes):
@@ -189,7 +225,7 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
             doc.metodo_vinculo = "a_mano"
             doc.problema = f"{nombre}: se indicó a mano que va con la factura {ref}, que no está en este lote."
             res.sin_asignar.append(doc)
-        elif not p.es_nota and (g_rem := _grupo_por_remito(doc, tipo, ref, por_remito)) is not None:
+        elif not p.es_nota and (g_rem := _grupo_por_remito(doc, tipo, ref, por_remito, por_oc)) is not None:
             g_rem, como, dudoso = g_rem
             doc.metodo_vinculo = "remito"
             g_rem.documentos.append(doc)
@@ -198,6 +234,19 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
                 g_rem.problemas.append(como)
             elif como:
                 g_rem.observaciones.append(como)
+        elif p.es_nota and not ref and (cortada := _por_numero_cortado(doc, ctx, grupos)) is not None:
+            g_nc, dudoso = cortada
+            doc.metodo_vinculo = "numero_incompleto"
+            g_nc.documentos.append(doc)
+            corto = next(q.ref_cortada for q in doc.paginas if q.ref_cortada)
+            texto = (f"{p.tipo_nombre} {p.numero or ''}: indica la factura {corto}… (el número sale impreso sin el "
+                     f"último dígito)")
+            if dudoso:
+                texto += f"; hay más de una factura posible en el lote y se asoció a {g_nc.numero} por orden de escaneo."
+                doc.problema = texto
+                g_nc.problemas.append(texto)
+            else:
+                g_nc.observaciones.append(texto + ".")
         elif p.es_nota:
             # NC o ND propia cuya factura no está en el lote (lo normal: se hacen días después).
             # Nunca se pega a la factura escaneada antes: va sola, con el número de la factura que corrige.
@@ -221,9 +270,14 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
                     f"No se pudo leer a qué factura corresponde el documento ({nombre}): "
                     "se asoció por orden de escaneo, hay que confirmarlo.")
             texto = motivo.format(ref=ref or "ilegible", numero_propio=p.numero_propio or "s/n")
-            doc.problema = doc.problema or texto
             ctx.documentos.append(doc)
-            ctx.problemas.append(texto)
+            if regla.get("es_lo_normal") and not ref and not doc.problema:
+                # Documento que nunca trae el número de factura (remito de talonario, informes de INC):
+                # va con la factura escaneada justo antes, como se escanea siempre. Queda anotado.
+                ctx.observaciones.append(texto)
+            else:
+                doc.problema = doc.problema or texto
+                ctx.problemas.append(texto)
         else:
             doc.problema = doc.problema or (
                 f"{nombre}: no se pudo asociar a ninguna factura del lote"
@@ -252,6 +306,7 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
                         f"El documento {PurePosixPath(q.archivo).name} estaba en la carpeta \"{q.carpeta}\" "
                         f"y su factura {g.numero} en \"{carpetas[0]}\".")
     for g in res.grupos:
+        controlar_remitos(g)
         comparar_cantidades(g)
         comparar_notas(g)
     ordenar_grupos(res)
@@ -275,6 +330,24 @@ def _lecturas(d: Documento) -> dict[str, float] | None:
         if q.cantidad is not None:
             return dict.fromkeys(("todas", "sin_ultima", "primera", "ultima"), q.cantidad)
     return None
+
+
+def _remitos_faltantes(g: Grupo) -> list[str]:
+    """Remitos que nombra la factura y no se escanearon con ella."""
+    listados = list(dict.fromkeys(numero_corto(r) for p in g.copias for r in p.remitos))
+    hay = {numero_corto(q.numero_propio) for d in g.documentos for q in d.paginas
+           if q.tipo.startswith("remito") and q.numero_propio}
+    return [r for r in listados if r not in hay]
+
+
+def controlar_remitos(g: Grupo) -> None:
+    """Si la factura nombra remitos y se escanearon algunos pero no todos, lo avisa (observación)."""
+    if g.es_nota or not any(d.principal.tipo.startswith("remito") for d in g.documentos):
+        return
+    faltan = _remitos_faltantes(g)
+    if faltan:
+        g.observaciones.append(f"La factura nombra {'los remitos' if len(faltan) > 1 else 'el remito'} "
+                               f"{', '.join(faltan)}, que no se {'escanearon' if len(faltan) > 1 else 'escaneó'}.")
 
 
 def comparar_cantidades(g: Grupo) -> None:
@@ -302,6 +375,8 @@ def comparar_cantidades(g: Grupo) -> None:
     for tipo, docs in por_tipo.items():
         if any(v is None for v in docs.values()):
             continue  # no trae cantidad, o alguno no se pudo leer: no se puede saber la suma
+        if tipo.startswith("remito") and _remitos_faltantes(g):
+            continue  # faltan remitos: la suma daría de menos
         sumas = {regla: sum(v[regla] for v in docs.values()) for regla in next(iter(docs.values()))}
         if any(abs(v - total) < 0.01 for v in sumas.values()):
             continue

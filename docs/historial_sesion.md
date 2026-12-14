@@ -68,6 +68,13 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
   cantidades (unidades, kilos, bultos), no importes: se compara cantidad. La factura a veces cuenta
   unidades (480 empanadas) y a veces bultos (6 maples), por eso se acepta cualquier columna.
 
+- Escaneos de Drive (14/12, cuenta "Song"): se bajaron 33 PDF (232 páginas) de Corporación, South,
+  Distribuidora Cañón, RSC, Masok, INC, Central de Restaurantes, OMINT, Centrapal, Grupo L y 14 "oc".
+  Resultado: 90 facturas; Corporación junta OC + remitos por la lista de la factura o la OC y marca
+  diferencias de cantidad (p. ej. factura 780 contra remitos 749,50). Las facturas FCE MiPyME salen con
+  punto de venta 0013. Sin identificar: factura C.A.L.S., una hoja de Centrapal, una de Grupo L, un mail
+  impreso y una hoja de oc37600.
+
 ## Datos de contexto
 
 - Emisor: Industrias Alimenticias Song S.A., CUIT 30-65558762-0, punto de venta 12.
@@ -90,9 +97,9 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
    compara (su total por OCR sale muy sucio).
 7. Planilla de reclamos (Excel con las diferencias para mandar al cliente): el usuario la dejó para más
    adelante.
-8. Remitos: el usuario va a mandar ejemplos (remitos propios de Corporación Afiliada del Sur y facturas
-   que los listan). Ajustar `remito_propio.yaml` y el campo `remitos` de `comprobante_propio.yaml`, sumar
-   la muestra y confirmar si el remito se escanea siempre con su factura, y si un remito puede cubrir
-   varias facturas.
+8. Remitos: ajustados con los escaneos de Drive (ver abajo). Falta confirmar con el usuario la
+   factura de C.A.L.S. (otro emisor), si los remitos de talonario e informes de INC por orden de escaneo
+   está bien, y procesar el resto de los archivos de Drive (≈30 "oc37xxx" más; "gate gourmet.pdf" pesa más
+   de 10 MB y el conector no lo baja).
 6. Carpetas Año/Mes/Quincena/Día, otros clientes y tipos de documento, IA local (Ollama) para casos
    ilegibles.
