@@ -54,6 +54,13 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
   haya sesión iniciada", un usuario propio con permisos mínimos y aprobación de quien administra el
   servidor. No exponer Escritorio remoto a internet (usar VPN). No desarrollar directo sobre ese servidor.
 
+- Sumar clientes y muestras sin tocar YAML: `sumar_documento.bat` (asistente que aprende un documento de
+  4-10 ejemplos escaneados después de su factura), `guardar_muestra.bat` y `probar_muestras.bat`.
+  Prueba: se sacó el parte de Cencosud del catálogo y el asistente lo reaprendió solo (misma regla
+  "Nro. Documento"); procesando el reclamo, 34 de 35 facturas idénticas (el parte borroso va a Otros como
+  documento sin asociar en vez de pegarse por orden). Caché y manifiestos ahora tienen en cuenta el
+  catálogo. Los .bat nuevos no se probaron en Windows.
+
 ## Datos de contexto
 
 - Emisor: Industrias Alimenticias Song S.A., CUIT 30-65558762-0, punto de venta 12.

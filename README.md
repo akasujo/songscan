@@ -62,7 +62,16 @@ En Linux: `apt install tesseract-ocr tesseract-ocr-spa libzbar0` y `pip install 
 Todo está en `config.yaml`: CUIT y puntos de venta de la empresa, ruta de Tesseract, cantidad de procesos
 en paralelo, nombres de clientes por CUIT y si se tolera el número de factura con un dígito de menos.
 
-Para **sumar un cliente o un tipo de documento nuevo**, ver [docs/agregar_cliente.md](docs/agregar_cliente.md).
+Para **sumar un cliente o un tipo de documento nuevo** no hace falta escribir nada a mano: se
+escanean unos ejemplos (cada uno después de su factura) y se arrastra la carpeta sobre
+`sumar_documento.bat`. Las muestras reales se guardan con `guardar_muestra.bat` y se controlan con
+`probar_muestras.bat`. Ver [docs/agregar_cliente.md](docs/agregar_cliente.md).
+
+```
+python -m clasificador nuevo-documento <carpeta>   asistente: aprende un documento nuevo de unos ejemplos
+python -m clasificador guardar-muestra <carpeta>   guarda escaneos reales con su resultado correcto
+python -m clasificador probar-muestras             vuelve a procesar las muestras y cuenta qué cambió
+```
 
 ## Pruebas
 

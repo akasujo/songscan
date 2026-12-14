@@ -78,6 +78,21 @@ nunca se tocan.** Si se agregan escaneos a un lote (o se escanea más tarde el m
 rehace solo, sin repetir el OCR de lo que ya estaba. Para rehacer uno que no
 cambió, en una consola escribir `procesar.bat --forzar`.
 
+## Sumar un cliente o un documento nuevo
+
+- Un cliente que solo tiene la factura (y a veces una nota de crédito o débito) **no necesita nada**:
+  el programa ya lo procesa.
+- Si el cliente manda un papel propio para juntar con la factura (remito, parte, conforme…):
+  1. escanear 4 a 10 ejemplos, **cada uno justo después de su factura**, en una carpeta;
+  2. arrastrar la carpeta sobre **`sumar_documento.bat`** y responder el nombre del cliente y del
+     documento. El asistente aprende solo cómo reconocerlo y dónde figura el número de factura, lo
+     prueba y, si sale bien, lo guarda;
+  3. arrastrar la misma carpeta sobre **`guardar_muestra.bat`** para que quede como muestra.
+- Después de cualquier cambio, **`probar_muestras.bat`** controla que todas las muestras sigan dando
+  lo mismo.
+
+Más detalle en [docs/agregar_cliente.md](docs/agregar_cliente.md).
+
 ## Cambiar el ícono
 
 Arrastrar cualquier imagen (PNG, JPG o ICO, por ejemplo el logo de la empresa) **encima de

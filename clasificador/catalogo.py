@@ -69,30 +69,67 @@ def _campos(d: dict) -> list[Campo]:
     return out
 
 
+def tipo_desde_dict(d: dict, origen: str = "") -> TipoDocumento:
+    ident = d.get("identificar") or {}
+    return TipoDocumento(
+        id=d["id"],
+        nombre=d.get("nombre", d["id"]),
+        cliente=d.get("cliente", ""),
+        propio=bool(d.get("propio")),
+        otro=bool(d.get("otro")),
+        documento_de_recepcion=bool(d.get("documento_de_recepcion")),
+        requiere=list(ident.get("requiere") or []),
+        alguna=list(ident.get("alguna") or []),
+        minimo=int(ident.get("minimo", 1)),
+        campos=_campos(d.get("campos")),
+        campos_extra=_campos(d.get("campos_extra")),
+        tipo_por_titulo=list(d.get("tipo_por_titulo") or []),
+        codigo_barras=d.get("codigo_barras"),
+        vincular=list(d.get("vincular") or []),
+        hojas_max=int(d.get("hojas_max", 1)),
+        origen=origen,
+    )
+
+
 def cargar_catalogo(carpeta: Path) -> list[TipoDocumento]:
     tipos = []
     for ruta in sorted(Path(carpeta).rglob("*.yaml")):
         d = yaml.safe_load(ruta.read_text(encoding="utf-8")) or {}
-        ident = d.get("identificar") or {}
-        tipos.append(TipoDocumento(
-            id=d["id"],
-            nombre=d.get("nombre", d["id"]),
-            cliente=d.get("cliente", ""),
-            propio=bool(d.get("propio")),
-            otro=bool(d.get("otro")),
-            documento_de_recepcion=bool(d.get("documento_de_recepcion")),
-            requiere=list(ident.get("requiere") or []),
-            alguna=list(ident.get("alguna") or []),
-            minimo=int(ident.get("minimo", 1)),
-            campos=_campos(d.get("campos")),
-            campos_extra=_campos(d.get("campos_extra")),
-            tipo_por_titulo=list(d.get("tipo_por_titulo") or []),
-            codigo_barras=d.get("codigo_barras"),
-            vincular=list(d.get("vincular") or []),
-            hojas_max=int(d.get("hojas_max", 1)),
-            origen=str(ruta),
-        ))
+        tipos.append(tipo_desde_dict(d, str(ruta)))
     return tipos
+
+
+_firmas_cache: dict = {}
+
+
+def firmas_catalogo(carpeta: Path) -> dict[str, str]:
+    """Huella de cada tipo de documento (id -> hash de su YAML) y "*" para el catálogo entero.
+
+    Sirve para saber qué páginas analizadas hay que volver a mirar cuando se suma o se corrige un
+    documento: las de ese tipo y las que habían quedado como desconocidas.
+    """
+    import hashlib
+    rutas = sorted(Path(carpeta).rglob("*.yaml"))
+    clave = (str(carpeta), tuple((str(r), r.stat().st_mtime_ns, r.stat().st_size) for r in rutas))
+    if _firmas_cache.get("clave") == clave:
+        return _firmas_cache["firmas"]
+    firmas, total = {}, hashlib.sha1()
+    for r in rutas:
+        contenido = r.read_bytes()
+        d = yaml.safe_load(contenido.decode("utf-8")) or {}
+        h = hashlib.sha1(contenido).hexdigest()[:16]
+        if "id" in d:
+            firmas[str(d["id"])] = h
+        total.update(r.relative_to(carpeta).as_posix().encode() + b"\0" + contenido)
+    firmas["*"] = total.hexdigest()[:16]
+    _firmas_cache.update(clave=clave, firmas=firmas)
+    return firmas
+
+
+def firma_de_tipo(tipo: str, firmas: dict[str, str]) -> str | None:
+    """La huella que decide si el análisis de una página sigue valiendo: la de su tipo, o la del
+    catálogo entero si la página no se pudo identificar."""
+    return firmas.get(tipo) if tipo in firmas else firmas.get("*")
 
 
 def palabras_clave(tipos: list[TipoDocumento]) -> list[str]:

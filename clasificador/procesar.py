@@ -10,7 +10,7 @@ from typing import Callable
 
 from .agrupar import Resultado, agrupar, ordenar_grupos
 from . import tango
-from .catalogo import cargar_catalogo
+from .catalogo import cargar_catalogo, firma_de_tipo, firmas_catalogo
 from .clientes import Directorio, completar_clientes
 from .config import Config
 from .escaneo import Cache, Entrada, analizar_entradas, listar
@@ -85,12 +85,13 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     hashes = sorted(e.hash for e in entradas)
     manifiesto = _leer_json(destino / MANIFIESTO)
     facturas_tango, firma_tango = tango.cargar(salida)  # solo lectura del Excel exportado de Tango
+    firmas = firmas_catalogo(cfg.catalogo)
     if (not forzar and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA
-            and manifiesto.get("tango", "") == firma_tango):
+            and manifiesto.get("tango", "") == firma_tango and catalogo_vigente(manifiesto, firmas)):
         aviso(f"El lote \"{lote}\" ya está procesado y no cambió: no se hace nada (usar --forzar para rehacerlo).")
         return None, destino
 
-    cache = Cache(salida / ".cache_analisis.json")
+    cache = Cache(salida / ".cache_analisis.json", firmas)
     paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso)
     tipos = cargar_catalogo(cfg.catalogo)
     res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
@@ -119,6 +120,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     _escribir_json(destino / MANIFIESTO, {
         "lote": lote, "entrada": str(entrada), "hashes": hashes, "version_salida": VERSION_SALIDA,
         "tango": firma_tango, "archivos_entrada": [e.rel for e in entradas],
+        "catalogo": {t: firma_de_tipo(t, firmas) for t in sorted({p.tipo for p in paginas})},
         "archivos": sorted(str(p.relative_to(destino)) for p in creados),
     })
     for e in entradas:
@@ -128,6 +130,16 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         aviso(linea)
     aviso(f"Listo en {time.time() - t0:.0f} s. Resultado en: {destino}")
     return res, destino
+
+
+def catalogo_vigente(manifiesto: dict, firmas: dict[str, str]) -> bool:
+    """El lote se armó con el catálogo actual, en lo que le importa: los tipos de documento que
+    aparecieron en él (y el catálogo entero si tenía páginas desconocidas). Así, al sumar un documento
+    nuevo con el asistente se rehacen solas solo las tandas que tenían páginas sin identificar."""
+    usados = manifiesto.get("catalogo")
+    if usados is None:  # armado antes de que existiera este control
+        return True
+    return all(firma_de_tipo(t, firmas) == f for t, f in usados.items())
 
 
 def _ubicar_facturas_de_notas(res: Resultado, salida: Path, lote: str) -> None:

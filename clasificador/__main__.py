@@ -6,6 +6,9 @@
     python -m clasificador procesar --entrada "D:/Escaneos/Reclamo cencosud DIC 26" --salida D:/Salida
     python -m clasificador procesar --madre D:/Escaneos --salida D:/Salida   (cada subcarpeta es un lote)
     python -m clasificador verificar                         (controla que todo esté instalado)
+    python -m clasificador nuevo-documento <carpeta>         (asistente para sumar un documento de un cliente)
+    python -m clasificador guardar-muestra <carpeta>         (guarda escaneos reales con su resultado correcto)
+    python -m clasificador probar-muestras                   (controla que las muestras sigan dando lo mismo)
 """
 from __future__ import annotations
 
@@ -66,6 +69,16 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--salida", type=Path, help="Carpeta de salida (por defecto, carpeta_salida de config.yaml)")
     pr.add_argument("--forzar", action="store_true", help="Rehacer aunque el lote no haya cambiado")
     sub.add_parser("verificar", help="Controla que Tesseract y los lectores de QR estén instalados")
+    nd = sub.add_parser("nuevo-documento", help="Asistente para sumar un documento de un cliente a partir de ejemplos")
+    nd.add_argument("carpeta", type=Path, help="Carpeta con facturas escaneadas, cada una seguida de su documento")
+    nd.add_argument("--cliente", default="")
+    nd.add_argument("--documento", default="", help="Nombre del documento, p. ej. \"Remito conformado\"")
+    nd.add_argument("--sin-preguntas", action="store_true", help="No preguntar nada (guarda si la prueba sale bien)")
+    gm = sub.add_parser("guardar-muestra", help="Guarda una carpeta de escaneos como muestra, con su resultado correcto")
+    gm.add_argument("carpeta", type=Path)
+    gm.add_argument("--nombre", default="", help="Nombre de la muestra (por defecto, el de la carpeta)")
+    gm.add_argument("--sin-preguntas", action="store_true")
+    sub.add_parser("probar-muestras", help="Vuelve a procesar todas las muestras y muestra qué cambió")
     args = ap.parse_args(argv)
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -73,6 +86,18 @@ def main(argv: list[str] | None = None) -> int:
     cfg = cargar_config(args.config)
     if args.comando == "verificar":
         return verificar(cfg)
+    if args.comando == "nuevo-documento":
+        from .asistente import asistente
+        r = asistente(args.carpeta, cfg, args.cliente, args.documento,
+                      interactivo=not args.sin_preguntas and sys.stdin.isatty())
+        return 0 if r else 1
+    if args.comando == "guardar-muestra":
+        from .muestras import guardar_muestra
+        return 0 if guardar_muestra(args.carpeta, args.nombre, cfg,
+                                    interactivo=not args.sin_preguntas and sys.stdin.isatty()) else 1
+    if args.comando == "probar-muestras":
+        from .muestras import probar_muestras
+        return 0 if probar_muestras(cfg) else 1
 
     salida = args.salida or cfg.carpeta_salida
     madre = args.madre or (None if args.entrada else cfg.carpeta_madre)

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from . import ocr as ocr_mod
-from .catalogo import (TipoDocumento, cargar_catalogo, clasificar, digitos_ok, extraer,
+from .catalogo import (TipoDocumento, cargar_catalogo, clasificar, digitos_ok, extraer, firmas_catalogo,
                        normalizar_comprobante, palabras_clave)
 from .config import Config
 from .cuit import buscar_cuits, cuit_valido
@@ -32,12 +32,13 @@ _estado: dict = {}
 
 
 def _iniciar(cfg: Config) -> None:
-    if _estado.get("cfg") is cfg:
-        return
+    firma = firmas_catalogo(cfg.catalogo)["*"]
+    if _estado.get("cfg") is cfg and _estado.get("firma") == firma:
+        return  # el catálogo se vuelve a leer si se sumó o corrigió un documento
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")  # Tesseract con varios hilos por proceso es más lento
     ocr_mod.configurar(cfg.tesseract_cmd)
     tipos = cargar_catalogo(cfg.catalogo)
-    _estado.update(cfg=cfg, tipos=tipos, claves=palabras_clave(tipos),
+    _estado.update(cfg=cfg, firma=firma, tipos=tipos, claves=palabras_clave(tipos),
                    propio=next((t for t in tipos if t.propio), None))
 
 
@@ -102,6 +103,7 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
     # 2. OCR con la rotación correcta.
     texto, rot = ocr_mod.ocr_pagina(img, cfg.idioma_ocr, _estado["claves"])
     p.rotacion = rot
+    p.texto_leido = texto  # no es un campo: no va a la caché; lo usa el asistente para no leer dos veces
     tipo = clasificar(texto, tipos)
 
     # 3. Si parece un comprobante propio (o no se sabe qué es), insistir con el QR.

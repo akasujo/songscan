@@ -1,0 +1,8 @@
+# Muestras de escaneos reales con su resultado esperado (las agrega guardar_muestra.bat).
+# Los escaneos están en tests/muestras/<carpeta>/ (solo en la PC, no en el repositorio).
+cencosud:
+  carpeta: Reclamo cencosud DIC 26
+  esperado: cencosud_esperado.csv
+grupol:
+  carpeta: Reclamo grupo L 28_11
+  esperado: grupol_esperado.csv

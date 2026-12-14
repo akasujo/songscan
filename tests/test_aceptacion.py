@@ -4,19 +4,19 @@ Necesita los escaneos reales en tests/muestras/<lote>/ (o en SONGSCAN_MUESTRAS).
 No están en el repositorio porque tienen datos de clientes; si faltan, se saltean.
 """
 import csv
+import re
 import shutil
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import pytest
 
 from clasificador.config import cargar_config
+from clasificador.muestras import comparar, leer_indice
 from clasificador.procesar import procesar_lote
 
 ESPERADOS = Path(__file__).parent / "aceptacion"
-LOTES = {
-    "cencosud": ("Reclamo cencosud DIC 26", "cencosud_esperado.csv"),
-    "grupol": ("Reclamo grupo L 28_11", "grupol_esperado.csv"),
-}
+# Todas las muestras de tests/aceptacion/muestras.yaml (las que suma guardar_muestra.bat también).
+LOTES = {nombre: (d["carpeta"], d["esperado"]) for nombre, d in leer_indice().items()}
 
 pytestmark = pytest.mark.aceptacion
 
@@ -37,31 +37,9 @@ def corrida(request, muestras, tmp_path_factory):
     return request.param, res, destino, _esperado(esperado), lote, salida
 
 
-def _por_archivo(res):
-    """archivo -> (tipo, número de factura del grupo, copia)"""
-    out = {}
-    for g in res.grupos:
-        for p in g.copias:
-            out[PurePosixPath(p.archivo).name] = ("factura", g.numero, p.copia or "")
-        for d in g.documentos:
-            for p in d.paginas:
-                tipo = "nota_credito" if p.es_nota else p.tipo
-                out[PurePosixPath(p.archivo).name] = (tipo, g.numero, "")
-    for d in res.otros + res.sin_asignar:
-        out.setdefault(PurePosixPath(d.principal.archivo).name, (d.principal.tipo, "", ""))
-    return out
-
-
 def test_cada_archivo_tiene_tipo_y_factura_correctos(corrida):
     _, res, _, esperado, _, _ = corrida
-    obtenido = _por_archivo(res)
-    errores = []
-    for fila in esperado:
-        tipo, factura, copia = obtenido.get(fila["archivo"], ("(falta)", "", ""))
-        if tipo != fila["tipo"] or factura != fila["factura"]:
-            errores.append(f"{fila['archivo']}: esperado {fila['tipo']} {fila['factura']}, obtenido {tipo} {factura}")
-        elif fila["copia"] and copia != fila["copia"]:
-            errores.append(f"{fila['archivo']}: copia esperada {fila['copia']}, obtenida {copia or '(ninguna)'}")
+    errores = comparar(esperado, res)
     assert not errores, "\n".join(errores)
 
 
@@ -79,15 +57,15 @@ def test_facturas_con_problemas(corrida):
         assert sorted(p.stem for p in (destino / "Otros").glob("0012-*.pdf")) == sorted(problemas)
         leeme = (destino / "Otros" / "LEEME - Problemas de cada factura.txt").read_text(encoding="utf-8")
         assert "0012-00034787" in leeme  # observación: estaba en "Sin parte" pero tiene su parte
-    else:
-        assert problemas == set()
+    else:  # las muestras nuevas anotan "PROBLEMA" en las facturas que van a Otros
+        assert problemas == {f["factura"] for f in esperado if f["nota"] == "PROBLEMA"}
 
 
 def test_salida_y_pdf(corrida):
     _, res, destino, esperado, _, _ = corrida
     import pymupdf
     facturas = {f["factura"] for f in esperado if f["factura"]}
-    pdfs = {p.stem for p in destino.rglob("0012-*.pdf")}
+    pdfs = {p.stem for p in destino.rglob("*.pdf") if re.fullmatch(r"(?:N[CD] )?\d{4}-\d{8}", p.stem)}
     assert pdfs == facturas
     # Cada PDF tiene todas las páginas de su grupo, y las facturas sin problemas van a Día / Cliente.
     for g in res.grupos:

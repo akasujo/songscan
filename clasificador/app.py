@@ -35,7 +35,8 @@ from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
 from .escaneo import listar
 from .lotes import Candado, YaEnProceso, dia_de_escaneo, nombre_lote_dia
-from .procesar import MANIFIESTO, VERSION_SALIDA, procesar_lote
+from .catalogo import firmas_catalogo
+from .procesar import MANIFIESTO, VERSION_SALIDA, catalogo_vigente, procesar_lote
 
 try:  # arrastrar y soltar archivos desde el Explorador
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -483,12 +484,15 @@ class App(*Base):
                 self._estado_nuevo(t, ahora)
 
     def _version_ok(self, man: Path) -> bool:
-        """La tanda se armó con la forma de carpetas actual (si no, se rehace sola)."""
+        """La tanda se armó con la forma de carpetas y el catálogo actuales (si no, se rehace sola:
+        por ejemplo, después de sumar un documento de un cliente con el asistente)."""
         cache = self.__dict__.setdefault("_versiones", {})
         mtime = man.stat().st_mtime
         if cache.get(man, (None,))[0] != mtime:
-            cache[man] = (mtime, _leer_json(man).get("version_salida"))
-        return cache[man][1] == VERSION_SALIDA
+            cache[man] = (mtime, _leer_json(man))
+        datos = cache[man][1]
+        return (datos.get("version_salida") == VERSION_SALIDA
+                and catalogo_vigente(datos, firmas_catalogo(self.cfg.catalogo)))
 
     def _estado_nuevo(self, t: Tanda, ahora: float) -> None:
         if ahora - t.ultimo_cambio < ESPERA:

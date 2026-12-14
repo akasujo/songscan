@@ -14,6 +14,7 @@ from typing import Callable
 import pymupdf
 
 from .analizar import analizar_pagina
+from .catalogo import firma_de_tipo
 from .config import Config
 from .modelos import Pagina
 
@@ -89,8 +90,11 @@ def listar(carpeta: Path, recursivo: bool = True, espera_min: float = 0,
 class Cache:
     """Resultados del análisis por hash de archivo: correr dos veces no repite el OCR."""
 
-    def __init__(self, ruta: Path):
+    def __init__(self, ruta: Path, firmas: dict[str, str] | None = None):
+        """`firmas`: huellas del catálogo (catalogo.firmas_catalogo). Con ellas, una página se vuelve a
+        analizar si cambió el YAML de su tipo, o cualquier YAML si había quedado como desconocida."""
         self.ruta = ruta
+        self.firmas = firmas
         self.datos: dict = {}
         if ruta.exists():
             try:
@@ -101,10 +105,16 @@ class Cache:
                 self.datos = {}
 
     def obtener(self, hash_: str, pagina: int) -> dict | None:
-        return self.datos.get(f"{hash_}#{pagina}")
+        d = self.datos.get(f"{hash_}#{pagina}")
+        if d is None or self.firmas is None:
+            return d
+        return d if d.get("_firma") == firma_de_tipo(d.get("tipo", ""), self.firmas) else None
 
     def guardar(self, p: Pagina) -> None:
-        self.datos[f"{p.hash}#{p.pagina}"] = p.a_dict()
+        d = p.a_dict()
+        if self.firmas is not None:
+            d["_firma"] = firma_de_tipo(p.tipo, self.firmas)
+        self.datos[f"{p.hash}#{p.pagina}"] = d
 
     def escribir(self) -> None:
         self.ruta.parent.mkdir(parents=True, exist_ok=True)

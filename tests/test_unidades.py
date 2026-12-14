@@ -281,3 +281,79 @@ def test_candado_impide_dos_corridas(tmp_path):
     _viejo(tmp_path / CANDADO, horas=13)
     with Candado(tmp_path):  # vencido: se toma igual
         pass
+
+
+# ------------------------------------------------------------------ asistente y muestras
+
+PARTE = """CENCOSUD S.A. Parte de Recepción del Proveedor
+Proveedor: INDUSTRIAS ALIMENTIC Nro. Documento: {nro}
+Fecha Documento: 10/03/2026  Fecha Contable: 11/03/2026
+UxB Descripción Packaging  Cantidad
+Total Parte: 12"""
+FACTURA = """INDUSTRIAS ALIMENTICIAS SONG S.A. FACTURA A Comp Nro: 0012-{nro}
+Fecha de emisión 10/03/2026 Total 1,234.50 Orden de compra"""
+
+
+def test_asistente_propone_frases_y_regla():
+    from clasificador.asistente import armar_yaml, proponer_frases, regla_numero, ubicar_numero
+    import yaml
+    from clasificador.catalogo import extraer, tipo_desde_dict, clasificar
+    numeros = ["00022245", "00034787", "00016380", "00045570"]
+    crudos = ["1200022245", "0012-00034787", "12 00016380", "120004557O"]  # con un error de OCR
+    ejemplos = [PARTE.format(nro=c) for c in crudos]
+    facturas = [FACTURA.format(nro=n) for n in numeros]
+    frases_id, minimo = proponer_frases(ejemplos, facturas)
+    assert "parte de recepcion" in " | ".join(frases_id) or "total parte" in frases_id
+    assert not any("aliment" in f or "song" in f for f in frases_id)
+    assert minimo >= 2
+    ubic = [ubicar_numero(t, f"0012-{n}") for t, n in zip(ejemplos, numeros)]
+    assert all(u for u in ubic)
+    regex, etiqueta, _ = regla_numero(ubic)
+    assert etiqueta == "nro documento"
+    tipo = tipo_desde_dict(yaml.safe_load(armar_yaml("Cencosud", "Parte", frases_id, minimo, regex, etiqueta,
+                                                     None, len(ejemplos))))
+    for t, n in zip(ejemplos, numeros):
+        assert clasificar(t, [tipo]) is tipo
+        assert extraer(t, tipo.campos, [12])["factura_ref"] == f"0012-{n}"
+    assert all(clasificar(f, [tipo]) is None for f in facturas)
+
+
+def test_muestras_comparar_explica_diferencias():
+    from clasificador.agrupar import Resultado
+    from clasificador.modelos import Documento, Grupo
+    from clasificador.muestras import comparar, filas_esperadas
+    g = Grupo(numero="0012-00000001", copias=[_fac("a.pdf", "0012-00000001")])
+    g.documentos.append(Documento([_doc("b.pdf", "cencosud_parte_recepcion", "0012-00000001")]))
+    res = Resultado(grupos=[g])
+    esperado = filas_esperadas(res)
+    assert comparar(esperado, res) == []
+    g.documentos.clear()
+    g.problemas.append("algo")
+    res.sin_asignar.append(Documento([_doc("b.pdf", "cencosud_parte_recepcion", None)]))
+    difs = comparar(esperado, res)
+    assert any("b.pdf" in d and "tenía que ser" in d for d in difs)
+    assert any("ahora va a Otros" in d for d in difs)
+
+
+def test_cambio_de_catalogo_solo_reanaliza_lo_afectado(tmp_path):
+    from clasificador.catalogo import firmas_catalogo
+    from clasificador.escaneo import Cache
+    from clasificador.procesar import catalogo_vigente
+    cat = tmp_path / "catalogo"
+    (cat / "x").mkdir(parents=True)
+    (cat / "x" / "a.yaml").write_text("id: tipo_a\nidentificar: {alguna: [hola]}\n", encoding="utf-8")
+    f1 = firmas_catalogo(cat)
+    cache = Cache(tmp_path / "c.json", f1)
+    for n, tipo in ((0, "tipo_a"), (1, "desconocido")):
+        cache.guardar(Pagina(archivo="f.pdf", pagina=n, hash="h", tipo=tipo))
+    cache.escribir()
+    man = {"catalogo": {"tipo_a": f1["tipo_a"], "desconocido": f1["*"]}}
+    assert catalogo_vigente(man, f1) and catalogo_vigente({"catalogo": {"tipo_a": f1["tipo_a"]}}, f1)
+    # Se suma un documento nuevo: lo desconocido se vuelve a mirar; lo de tipo_a no.
+    (cat / "x" / "b.yaml").write_text("id: tipo_b\nidentificar: {alguna: [chau]}\n", encoding="utf-8")
+    f2 = firmas_catalogo(cat)
+    c2 = Cache(tmp_path / "c.json", f2)
+    assert c2.obtener("h", 0) is not None and c2.obtener("h", 1) is None
+    assert not catalogo_vigente(man, f2)
+    assert catalogo_vigente({"catalogo": {"tipo_a": f1["tipo_a"]}}, f2)  # sin desconocidas: no se rehace
+    assert catalogo_vigente({}, f2)  # manifiestos viejos: no se rehacen solos

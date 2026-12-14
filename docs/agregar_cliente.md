@@ -1,24 +1,59 @@
-# Cómo agregar un cliente o un tipo de documento nuevo
+# Cómo sumar un cliente o un documento nuevo
 
-Cada tipo de documento es un archivo YAML en `catalogo/<cliente>/`. Para sumar uno no hace falta
-tocar el código: alcanza con el YAML, algunos ejemplos y, si se quiere, una prueba.
+## Antes que nada: ¿hace falta?
 
-## 1. Mirar qué lee el OCR
+- **Clientes que solo tienen la factura** (y a veces una nota de crédito o débito), como South:
+  **no hay que hacer nada.** El programa ya los procesa. El nombre del cliente sale solo del CUIT
+  (de Tango o de lo que ya aprendió); si se quiere fijar a mano, va en `clientes` de `config.yaml`.
+- **Clientes que mandan un papel propio** (remito conformado, parte de recepción, RECADV,
+  comprobante de recepción…) que hay que juntar con la factura: ese papel hay que enseñárselo
+  al programa una vez, con el asistente.
 
-Con 2 o 3 escaneos del documento nuevo en una carpeta:
+## 1. Enseñarle un documento nuevo con el asistente (sin escribir nada a mano)
 
-```
-python -m clasificador procesar --entrada ejemplos_nuevos --salida prueba
-```
+1. **Escanear entre 4 y 10 ejemplos**, cada uno **justo después de su factura**:
+   factura, documento, factura, documento… Así el asistente sabe a qué factura corresponde cada
+   documento y aprende solo dónde figura el número. Guardar todo en una carpeta.
+2. **Arrastrar la carpeta sobre `sumar_documento.bat`.** Pregunta el nombre del cliente y el del
+   documento, y hace el resto (tarda unos minutos):
+   - lee cada página;
+   - elige las **frases que identifican** al documento: las que se repiten en los ejemplos y no
+     aparecen en las facturas ni en otros documentos;
+   - busca **dónde figura el número de factura** (por ejemplo, después de "Nro. Documento");
+   - lo **prueba** con los ejemplos y con las demás páginas, y muestra el resultado:
+     - `✔` lo reconoce y lee bien la factura;
+     - `~` lo reconoce pero lee otro número (puede ser que el cliente anotó otra factura: es
+       lo que el programa marca para revisar);
+     - `✘` no lo reconoce, o confundiría otra página con este documento.
+3. Si dice **"Todo bien"**, confirmar y queda guardado en `catalogo/<cliente>/<documento>.yaml`.
+   Las tandas que tenían páginas sin identificar se rehacen solas la próxima vez que se procese.
 
-En `prueba/ejemplos_nuevos/log.txt` van a figurar como "Desconocido". Para ver el texto que lee
-el OCR de una página:
+Si los ejemplos no se escanearon después de su factura, el asistente pregunta el número de factura
+de cada uno. El texto que leyó queda en la carpeta de resultados, en `Asistente/` (no va al
+repositorio), por si hay que mirar qué entendió.
 
-```
-python -c "from clasificador.imagen import rasterizar; from clasificador.ocr import ocr_pagina; print(ocr_pagina(rasterizar('ejemplos_nuevos/archivo.pdf'))[0])"
-```
+## 2. Guardar los ejemplos como muestra
 
-## 2. Escribir el YAML
+Arrastrar la misma carpeta (u otra tanda real) sobre **`guardar_muestra.bat`**. La copia a
+`tests/muestras/` (no se mueve el original), la procesa y muestra el resultado. Si es el correcto,
+se confirma y queda guardado como **lo esperado**.
+
+Desde ese momento, **`probar_muestras.bat`** vuelve a procesar todas las muestras y cuenta qué
+cambió, en castellano: "tal archivo tenía que ser parte de la factura X y salió…". Conviene
+correrlo después de sumar un documento o de cualquier cambio en el programa, para asegurarse de
+que lo que ya andaba sigue andando.
+
+Los escaneos de muestra quedan solo en la PC (no se suben al repositorio). Lo que sí se sube es el
+resultado esperado (`tests/aceptacion/<muestra>_esperado.csv` y `muestras.yaml`), que tiene nombres
+de archivo, tipos y números de factura.
+
+## 3. Retocar a mano (opcional)
+
+El asistente escribe un YAML comentado que se puede abrir con el Bloc de notas. Lo habitual es
+sacar o agregar una frase de `alguna`, o cambiar `minimo`. Para ver el texto que leyó el OCR de
+cada página: `Asistente/<cliente_documento>/texto_leido.txt` en la carpeta de resultados.
+
+### El YAML
 
 Ejemplo, `catalogo/grupo_x/remito.yaml`:
 
@@ -60,10 +95,7 @@ Consejos:
 - Para un documento que **no** es parte de una operación (un listado, por ejemplo), poner `otro: true`
   en lugar de `documento_de_recepcion: true`.
 
-## 3. Probar
+### Probar después de tocar a mano
 
-1. Correr de nuevo con `--forzar` y revisar `log.txt` e `indice.csv`.
-2. Agregar los escaneos de ejemplo a `tests/muestras/<lote>/` (no se suben al repositorio) y un CSV
-   esperado en `tests/aceptacion/`, con el mismo formato que `cencosud_esperado.csv`. Después, sumar
-   el lote a `LOTES` en `tests/test_aceptacion.py`.
-3. `python -m pytest`.
+- `probar_muestras.bat` (o `python -m clasificador probar-muestras`).
+- Para programadores: `python -m pytest` corre también todas las muestras.

@@ -39,6 +39,14 @@ invalidar la caché.
   a Día/Cliente sin problema. Una NC o ND propia cuya factura no está en el lote (se hace días después)
   NUNCA se pega a la factura escaneada antes: va en su propio PDF "NC 0012-000NNNNN" y el índice dice qué
   factura corrige y en qué tanda está. Sin factura legible, va a Otros.
+- Sumar documentos de clientes: asistente `clasificador/asistente.py` (`nuevo-documento`,
+  `sumar_documento.bat`) propone frases y la regla del número a partir de ejemplos escaneados después de
+  su factura, y valida contra las otras páginas. Muestras: `clasificador/muestras.py`
+  (`guardar-muestra`, `probar-muestras`), índice en `tests/aceptacion/muestras.yaml` (lo usa también
+  `test_aceptacion.py`). El texto OCR del asistente va a `<salida>/Asistente/`, nunca al repositorio.
+- Caché y manifiestos guardan la huella del YAML de cada tipo (`catalogo.firmas_catalogo`): al sumar o
+  corregir un documento se vuelven a analizar solo las páginas de ese tipo y las desconocidas, y se
+  rehacen solas las tandas afectadas (también en la ventana).
 - Las subcarpetas de entrada ("Con/Sin parte de recepcion") son solo pistas para avisos, nunca para clasificar.
 - Un número de factura anotado con un dígito de menos ("120004301" por 44301), en un documento escaneado
   justo después de esa factura, se asocia sin mandar a Otros, pero queda anotado
