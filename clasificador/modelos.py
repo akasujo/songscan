@@ -112,5 +112,14 @@ class Grupo:
         return self.copias[0]
 
     @property
+    def es_nota(self) -> bool:
+        """Nota de crédito o débito propia que va sola (su factura no estaba en el lote)."""
+        return self.factura.es_nota
+
+    @property
+    def titulo(self) -> str:
+        return self.numero if self.es_nota else f"Factura {self.numero}"
+
+    @property
     def tiene_problemas(self) -> bool:
         return bool(self.problemas)

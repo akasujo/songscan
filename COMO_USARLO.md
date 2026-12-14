@@ -61,7 +61,11 @@
 3. Revisar en la carpeta de salida, dentro de la carpeta del lote:
    - Una carpeta por **día** (fecha de la factura) y dentro una por **cliente**, con un PDF por
      factura que lleva el número como nombre. Si tiene documentos (parte, remito, RECADV, nota de
-     crédito) van en el mismo PDF, después de la factura.
+     crédito) van en el mismo PDF, después de la factura. Una factura sola, sin nada más, es lo
+     normal para muchos clientes y no se marca como problema.
+   - Una **nota de crédito o débito** cuya factura se escaneó otro día va en su propio PDF
+     (`NC 0012-00009356.pdf`), en la carpeta del cliente. En el índice figura qué factura corrige y en
+     qué tanda está.
    - **Buscar:** en la barra de arriba de la ventana se escribe el número de factura (sin ceros
      adelante, por ejemplo `45570`), el de un parte, RECADV o remito, la orden de compra o la sucursal.
      Busca en todas las tandas y muestra cada factura con sus documentos y el botón para abrir el PDF.

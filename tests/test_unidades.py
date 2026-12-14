@@ -164,6 +164,37 @@ def test_nota_de_credito_va_con_su_factura(tipos):
     assert res.grupos[0].documentos[0].principal is nc and not res.grupos[0].problemas
 
 
+
+def _nota(archivo, numero, ref, tipo_cmp=3, copia="ORIGINAL"):
+    return Pagina(archivo=archivo, pagina=0, hash=archivo, tipo="comprobante_propio", propio=True,
+                  tipo_cmp=tipo_cmp, numero=numero, factura_ref=ref, copia=copia, fecha="2026-12-11",
+                  tipo_nombre="Nota de Crédito A" if tipo_cmp == 3 else "Nota de Débito A")
+
+
+def test_nota_de_otro_lote_no_se_pega_a_la_factura_anterior(tipos):
+    """Clientes como South: facturas solas y, otro día, una NC o ND de una factura vieja."""
+    paginas = [_fac("1_0001.pdf", "0012-00050001", carpeta=""),
+               _nota("1_0002.pdf", "0012-00009400", "0012-00041000"),               # NC de factura vieja
+               _nota("1_0003.pdf", "0012-00009400", "0012-00041000", copia="DUPLICADO"),
+               _nota("1_0004.pdf", "0012-00001200", "0012-00042000", tipo_cmp=2),   # ND
+               _fac("1_0005.pdf", "0012-00050002", carpeta="")]
+    res = agrupar(paginas, tipos, PISTAS)
+    por_numero = {g.numero: g for g in res.grupos}
+    assert set(por_numero) == {"0012-00050001", "0012-00050002", "NC 0012-00009400", "ND 0012-00001200"}
+    assert not por_numero["0012-00050001"].documentos and not por_numero["0012-00050001"].problemas
+    nc = por_numero["NC 0012-00009400"]
+    assert len(nc.copias) == 2 and not nc.problemas
+    assert any("0012-00041000" in o for o in nc.observaciones)
+    assert not res.sin_asignar
+
+
+def test_nota_sin_factura_legible_va_a_revisar(tipos):
+    res = agrupar([_fac("1_0001.pdf", "0012-00050001", carpeta=""),
+                   _nota("1_0002.pdf", "0012-00009401", None)], tipos, PISTAS)
+    g = {g.numero: g for g in res.grupos}
+    assert not g["0012-00050001"].documentos and not g["0012-00050001"].problemas
+    assert g["NC 0012-00009401"].problemas
+
 def test_listado_de_varias_paginas_es_otro(tipos):
     p0 = Pagina(archivo="L.pdf", pagina=0, hash="l", tipo="listado_comprobantes", otro=True)
     p1 = Pagina(archivo="L.pdf", pagina=1, hash="l")

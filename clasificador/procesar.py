@@ -1,7 +1,9 @@
 """Procesamiento completo de un lote, sin tocar nunca los escaneos originales."""
 from __future__ import annotations
 
+import csv
 import json
+import re
 import time
 from pathlib import Path
 from typing import Callable
@@ -96,6 +98,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         aviso(f"Cuenta corriente de Tango: {firma_tango.split('|')[0]} ({len(facturas_tango)} facturas)")
     completar_clientes(res, cfg, Directorio(salida), facturas_tango)
     _cruzar_con_tango(res)
+    _ubicar_facturas_de_notas(res, salida, lote)
     ordenar_grupos(res)  # el nombre del cliente o la fecha pudieron completarse recién
 
     if manifiesto:
@@ -127,6 +130,33 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     return res, destino
 
 
+def _ubicar_facturas_de_notas(res: Resultado, salida: Path, lote: str) -> None:
+    """Para cada nota de crédito o débito que va sola, busca su factura en las tandas ya procesadas
+    y anota dónde está, para encontrarla rápido."""
+    sueltas = {}
+    for g in res.grupos:
+        if g.es_nota:
+            for o in g.observaciones:
+                m = re.match(r"Corrige la factura (\S+), que no está en este lote\.$", o)
+                if m:
+                    sueltas.setdefault(m.group(1), []).append((g, o))
+    if not sueltas:
+        return
+    for indice in sorted(salida.glob("*/indice.csv")):
+        if indice.parent.name == lote:
+            continue
+        try:
+            with open(indice, encoding="utf-8-sig", newline="") as f:
+                filas = list(csv.DictReader(f, delimiter=";"))
+        except OSError:
+            continue
+        for fila in filas:
+            for g, o in sueltas.get(fila.get("numero", ""), []):
+                donde = f"{indice.parent.name}/{fila.get('ruta_salida', '')}".rstrip("/")
+                g.observaciones[g.observaciones.index(o)] = (
+                    f"Corrige la factura {fila['numero']}, que está en la tanda «{indice.parent.name}» ({donde}).")
+
+
 def _cruzar_con_tango(res: Resultado) -> None:
     """Completa lo que no se pudo leer (fecha, importe) y avisa si el importe no coincide.
     Nunca manda a Otros por esto: es una observación."""
@@ -146,10 +176,13 @@ def _cruzar_con_tango(res: Resultado) -> None:
 
 
 def resumir(res: Resultado) -> list[str]:
-    con = sum(1 for g in res.grupos if not g.tiene_problemas and g.documentos)
-    sin = sum(1 for g in res.grupos if not g.tiene_problemas and not g.documentos)
+    facturas = [g for g in res.grupos if not g.es_nota]
+    notas = [g for g in res.grupos if g.es_nota]
+    con = sum(1 for g in facturas if not g.tiene_problemas and g.documentos)
+    sin = sum(1 for g in facturas if not g.tiene_problemas and not g.documentos)
     otros = sum(1 for g in res.grupos if g.tiene_problemas)
-    return [
-        f"Facturas: {len(res.grupos)} (con documentos: {con}, sin documentos: {sin}, con problemas: {otros})",
-        f"Documentos sin asociar: {len(res.sin_asignar)}. Otros (listados, etc.): {len(res.otros)}",
-    ]
+    lineas = [f"Facturas: {len(facturas)} (con documentos: {con}, sin documentos: {sin}, con problemas: {otros})"]
+    if notas:
+        lineas.append(f"Notas de crédito/débito sin su factura en esta tanda (van en su propio PDF): {len(notas)}")
+    lineas.append(f"Documentos sin asociar: {len(res.sin_asignar)}. Otros (listados, etc.): {len(res.otros)}")
+    return lineas

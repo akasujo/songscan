@@ -98,7 +98,7 @@ def escribir_leeme(res: Resultado, rutas: dict, salida: Path, lote: str) -> Path
         L += [f"FACTURAS CON PROBLEMAS ({len(problemas)})", "=" * 40, ""]
     for i, g in enumerate(problemas, 1):
         f = g.factura
-        L.append(f"{i}. Factura {g.numero}")
+        L.append(f"{i}. {g.titulo}")
         if f.fecha:
             L.append(f"   Fecha: {f.fecha[8:10]}/{f.fecha[5:7]}/{f.fecha[:4]}")
         if f.importe is not None:
@@ -110,7 +110,7 @@ def escribir_leeme(res: Resultado, rutas: dict, salida: Path, lote: str) -> Path
         anot = _anotados(g)
         if anot:
             L.append(f"   Número que anotó el cliente: {', '.join(anot)}")
-        contenido = [f"factura ({' + '.join(p.copia or 'copia sin indicar' for p in g.copias)})"]
+        contenido = [f"{'nota' if g.es_nota else 'factura'} ({' + '.join(p.copia or 'copia sin indicar' for p in g.copias)})"]
         contenido += [_desc_doc(d) for d in g.documentos]
         L.append(f"   El PDF contiene: {'; '.join(contenido)}")
         ruta = rutas["grupos"].get(id(g))
@@ -160,7 +160,7 @@ def escribir_log(paginas: list[Pagina], res: Resultado, rutas: dict, salida: Pat
     L += ["", "DECISIONES", "-" * 40]
     for g in res.grupos:
         ruta = rutas["grupos"].get(id(g))
-        L.append(f"Factura {g.numero}: {len(g.copias)} copia(s), {len(g.documentos)} documento(s) -> "
+        L.append(f"{g.titulo}: {len(g.copias)} copia(s), {len(g.documentos)} documento(s) -> "
                  f"{ruta.relative_to(salida) if ruta else '?'}")
         for d in g.documentos:
             L.append(f"    + {_desc_doc(d)} [vínculo: {d.metodo_vinculo}]" + (f" ⚠ {d.problema}" if d.problema else ""))

@@ -35,6 +35,10 @@ invalidar la caché.
 - Formato de número: `0012-000NNNNN`.
 - Lotes: los PDF sueltos en la carpeta madre van en un lote por día de escaneo (`clasificador/lotes.py`);
   cada subcarpeta es un lote aparte. Un candado en la salida impide dos corridas a la vez.
+- Facturas solas (sin otro documento) son lo normal para la mayoría de los clientes (p. ej. South): van
+  a Día/Cliente sin problema. Una NC o ND propia cuya factura no está en el lote (se hace días después)
+  NUNCA se pega a la factura escaneada antes: va en su propio PDF "NC 0012-000NNNNN" y el índice dice qué
+  factura corrige y en qué tanda está. Sin factura legible, va a Otros.
 - Las subcarpetas de entrada ("Con/Sin parte de recepcion") son solo pistas para avisos, nunca para clasificar.
 - Un número de factura anotado con un dígito de menos ("120004301" por 44301), en un documento escaneado
   justo después de esa factura, se asocia sin mandar a Otros, pero queda anotado

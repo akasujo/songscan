@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from .catalogo import TipoDocumento
-from .modelos import Documento, Grupo, Pagina
+from .modelos import TIPOS_NC, Documento, Grupo, Pagina
 
 ORDEN_COPIA = {"ORIGINAL": 0, "DUPLICADO": 1, "TRIPLICADO": 2}
 
@@ -79,6 +79,28 @@ def _falta_un_digito(crudo: str | None, numero: str) -> bool:
     return False
 
 
+
+def _nota_sola(doc: Documento, ref: str | None, notas: dict[str, Grupo], res: Resultado) -> None:
+    """Una nota de crédito o débito propia sin su factura en el lote es una operación aparte.
+    Sus copias (ORIGINAL y DUPLICADO) van juntas en un mismo PDF, "NC 0012-000NNNNN"."""
+    p = doc.principal
+    sigla = "NC" if p.tipo_cmp in TIPOS_NC else "ND"
+    clave = f"{sigla} {p.numero}" if p.numero else f"{sigla} SIN NUMERO - {PurePosixPath(p.archivo).stem}"
+    g = notas.get(clave)
+    if g is None:
+        g = notas[clave] = Grupo(numero=clave)
+        res.grupos.append(g)
+    g.copias.extend(doc.paginas)
+    if ref:
+        texto = f"Corrige la factura {ref}, que no está en este lote."
+        if texto not in g.observaciones:
+            g.observaciones.append(texto)
+    elif not g.problemas:
+        g.problemas.append(f"{p.tipo_nombre}: no se pudo leer a qué factura corresponde.")
+    if not p.numero and "No se pudo leer el número de la nota." not in g.problemas:
+        g.problemas.append("No se pudo leer el número de la nota.")
+
+
 def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: dict | None = None,
             tolerar_digito_faltante: bool = True) -> Resultado:
     res = Resultado()
@@ -86,6 +108,7 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
     _heredar_por_archivo(paginas)
 
     grupos: dict[str, Grupo] = {}
+    notas: dict[str, Grupo] = {}
     pendientes: list[tuple[Pagina, Grupo | None]] = []
     actual: Grupo | None = None
 
@@ -129,6 +152,10 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
         if ref and ref in grupos:
             doc.metodo_vinculo = "numero"
             grupos[ref].documentos.append(doc)
+        elif p.es_nota:
+            # NC o ND propia cuya factura no está en el lote (lo normal: se hacen días después).
+            # Nunca se pega a la factura escaneada antes: va sola, con el número de la factura que corrige.
+            _nota_sola(doc, ref, notas, res)
         elif (ctx is not None and tolerar_digito_faltante
               and any(_falta_un_digito(q.ref_crudo, ctx.numero) for q in doc.paginas)):
             doc.metodo_vinculo = "numero_incompleto"
