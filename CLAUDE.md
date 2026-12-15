@@ -50,9 +50,13 @@ invalidar la caché.
   y la tanda se rehace sola cuando aparece (manifiesto `notas_sin_factura`). Sin factura legible, va a Otros.
 - Sumar documentos de clientes: asistente `clasificador/asistente.py` (`nuevo-documento`,
   `sumar_documento.bat`) propone frases y la regla del número a partir de ejemplos escaneados después de
-  su factura, y valida contra las otras páginas. Muestras: `clasificador/muestras.py`
+  su factura, y valida contra las otras páginas. En la ventana: botón «Enseñar documentos»
+  (`App._ensenar`, pestañas asistente y muestras; las preguntas Sí/No llegan por `confirmar`). El
+  usuario quiere poder hacer todo desde la app y sin IA. Muestras: `clasificador/muestras.py`
   (`guardar-muestra`, `probar-muestras`), índice en `tests/aceptacion/muestras.yaml` (lo usa también
-  `test_aceptacion.py`). El texto OCR del asistente va a `<salida>/Asistente/`, nunca al repositorio.
+  `test_aceptacion.py`). Se comparan hoja por hoja (`muestras.clave_hoja`: «x.pdf», «x.pdf#2»…), así
+  un PDF con muchas facturas no hace falta cortarlo. El texto OCR del asistente va a `<salida>/Asistente/`,
+  nunca al repositorio.
 - Caché y manifiestos guardan la huella del YAML de cada tipo (`catalogo.firmas_catalogo`): al sumar o
   corregir un documento se vuelven a analizar solo las páginas de ese tipo y las desconocidas, y se
   rehacen solas las tandas afectadas (también en la ventana).

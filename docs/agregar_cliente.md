@@ -14,8 +14,9 @@
 1. **Escanear entre 4 y 10 ejemplos**, cada uno **justo después de su factura**:
    factura, documento, factura, documento… Así el asistente sabe a qué factura corresponde cada
    documento y aprende solo dónde figura el número. Guardar todo en una carpeta.
-2. **Arrastrar la carpeta sobre `sumar_documento.bat`.** Pregunta el nombre del cliente y el del
-   documento, y hace el resto (tarda unos minutos):
+2. **En la ventana: 🧠 Enseñar documentos → Sumar un documento de un cliente.** Escribir el nombre
+   del cliente y el del documento, elegir la carpeta y tocar *Empezar* (o arrastrar la carpeta sobre
+   `sumar_documento.bat`, que pregunta lo mismo en una consola). Hace el resto (tarda unos minutos):
    - lee cada página;
    - elige las **frases que identifican** al documento: las que se repiten en los ejemplos y no
      aparecen en las facturas ni en otros documentos;
@@ -34,11 +35,12 @@ repositorio), por si hay que mirar qué entendió.
 
 ## 2. Guardar los ejemplos como muestra
 
-Arrastrar la misma carpeta (u otra tanda real) sobre **`guardar_muestra.bat`**. La copia a
+En **🧠 Enseñar documentos → Muestras**, elegir la misma carpeta (u otra tanda real) y tocar
+**Guardar como muestra** (o arrastrarla sobre `guardar_muestra.bat`). La copia a
 `tests/muestras/` (no se mueve el original), la procesa y muestra el resultado. Si es el correcto,
 se confirma y queda guardado como **lo esperado**.
 
-Desde ese momento, **`probar_muestras.bat`** vuelve a procesar todas las muestras y cuenta qué
+Desde ese momento, **Probar todas las muestras** (o `probar_muestras.bat`) vuelve a procesar todas las muestras y cuenta qué
 cambió, en castellano: "tal archivo tenía que ser parte de la factura X y salió…". Conviene
 correrlo después de sumar un documento o de cualquier cambio en el programa, para asegurarse de
 que lo que ya andaba sigue andando.

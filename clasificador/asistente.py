@@ -289,8 +289,11 @@ def carpeta_trabajo(cfg: Config) -> Path:
 
 
 def asistente(carpeta: Path, cfg: Config, cliente: str = "", documento: str = "",
-              interactivo: bool = True, aviso: Callable[[str], None] = print) -> Path | None:
-    """Devuelve la ruta del YAML guardado, o None si no se guardó."""
+              interactivo: bool = True, aviso: Callable[[str], None] = print,
+              confirmar: Callable[[str, bool], bool] | None = None) -> Path | None:
+    """Devuelve la ruta del YAML guardado, o None si no se guardó.
+
+    `confirmar(pregunta, defecto)` reemplaza la pregunta por consola (la ventana muestra un Sí/No)."""
     carpeta = Path(carpeta)
     if not carpeta.is_dir():
         aviso(f"No existe la carpeta {carpeta}")
@@ -366,7 +369,8 @@ def asistente(carpeta: Path, cfg: Config, cliente: str = "", documento: str = ""
     if any(t.id == nuevo.id for t in tipos):
         aviso(f"\nYa hay un documento con el id {nuevo.id} ({destino}); se va a reemplazar.")
     aviso("")
-    if not _si(f"¿Guardar el documento en {destino}?", interactivo, defecto=bien):
+    pregunta = f"¿Guardar el documento en {destino}?"
+    if not (confirmar(pregunta, bien) if confirmar else _si(pregunta, interactivo, defecto=bien)):
         (trabajo / f"{slug(documento)}.yaml").write_text(contenido, encoding="utf-8")
         aviso(f"No se guardó en el catálogo. El borrador quedó en {trabajo}.")
         return None

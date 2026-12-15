@@ -113,12 +113,14 @@ cambió, en una consola escribir `procesar.bat --forzar`.
   el programa ya lo procesa.
 - Si el cliente manda un papel propio para juntar con la factura (remito, parte, conforme…):
   1. escanear 4 a 10 ejemplos, **cada uno justo después de su factura**, en una carpeta;
-  2. arrastrar la carpeta sobre **`sumar_documento.bat`** y responder el nombre del cliente y del
-     documento. El asistente aprende solo cómo reconocerlo y dónde figura el número de factura, lo
-     prueba y, si sale bien, lo guarda;
-  3. arrastrar la misma carpeta sobre **`guardar_muestra.bat`** para que quede como muestra.
-- Después de cualquier cambio, **`probar_muestras.bat`** controla que todas las muestras sigan dando
-  lo mismo.
+  2. en la ventana, botón **🧠 Enseñar documentos** → pestaña *Sumar un documento de un cliente*:
+     escribir el cliente y el nombre del documento, elegir la carpeta y **Empezar**. El programa
+     aprende solo cómo reconocerlo y dónde figura el número de factura, lo prueba y pregunta si lo
+     guarda (también se puede arrastrar la carpeta sobre `sumar_documento.bat`);
+  3. en la pestaña *Muestras*, elegir la misma carpeta y **Guardar como muestra**.
+- Después de cualquier cambio, **Probar todas las muestras** (en la misma pestaña, o
+  `probar_muestras.bat`) controla que todas sigan dando lo mismo.
+- Nada de esto usa IA ni internet: lee los escaneos con el mismo lector de texto del programa.
 
 Más detalle en [docs/agregar_cliente.md](docs/agregar_cliente.md).
 

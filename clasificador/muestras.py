@@ -43,18 +43,26 @@ def _escribir_indice(indice: dict) -> None:
     INDICE.write_text(cabecera + yaml.safe_dump(indice, allow_unicode=True, sort_keys=True), encoding="utf-8")
 
 
+def clave_hoja(p) -> str:
+    """Nombre del archivo y, desde la segunda hoja, «#n»: «lote.pdf», «lote.pdf#2», «lote.pdf#3»…
+    Así un PDF con muchas facturas se controla hoja por hoja y las muestras de una hoja por archivo
+    siguen igual que antes."""
+    nombre = PurePosixPath(p.archivo).name
+    return nombre if p.pagina == 0 else f"{nombre}#{p.pagina + 1}"
+
+
 def por_archivo(res: Resultado) -> dict[str, tuple[str, str, str]]:
-    """archivo -> (tipo, número de la operación, copia). Es la "foto" que se compara."""
+    """hoja -> (tipo, número de la operación, copia). Es la "foto" que se compara."""
     out = {}
     for g in res.grupos:
         for p in g.copias:
-            out[PurePosixPath(p.archivo).name] = ("nota_credito" if p.es_nota else "factura", g.numero, p.copia or "")
+            out[clave_hoja(p)] = ("nota_credito" if p.es_nota else "factura", g.numero, p.copia or "")
         for d in g.documentos:
             for p in d.paginas:
-                out[PurePosixPath(p.archivo).name] = ("nota_credito" if p.es_nota else p.tipo, g.numero, "")
+                out[clave_hoja(p)] = ("nota_credito" if p.es_nota else p.tipo, g.numero, "")
     for d in res.otros + res.sin_asignar:
         for p in d.paginas:
-            out.setdefault(PurePosixPath(p.archivo).name, (p.tipo, "", ""))
+            out.setdefault(clave_hoja(p), (p.tipo, "", ""))
     return out
 
 
@@ -107,9 +115,14 @@ def _trabajo(cfg: Config) -> Path:
 
 
 def guardar_muestra(carpeta: Path, nombre: str, cfg: Config, interactivo: bool = True,
-                    aviso: Callable[[str], None] = print) -> bool:
-    from .asistente import _si, slug
+                    aviso: Callable[[str], None] = print,
+                    confirmar: Callable[[str, bool], bool] | None = None) -> bool:
+    """`confirmar(pregunta, defecto)` reemplaza la pregunta por consola (la ventana muestra un Sí/No)."""
+    from .asistente import _si as _si_consola, slug
     from .procesar import resumir
+
+    def _si(pregunta: str, interactivo: bool, defecto: bool) -> bool:
+        return confirmar(pregunta, defecto) if confirmar else _si_consola(pregunta, interactivo, defecto)
     carpeta = Path(carpeta)
     pdfs = [p for p in carpeta.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"]
     if not pdfs:

@@ -361,6 +361,20 @@ def test_muestras_comparar_explica_diferencias():
     assert any("ahora va a Otros" in d for d in difs)
 
 
+def test_muestras_un_pdf_con_varias_facturas_se_controla_hoja_por_hoja():
+    from clasificador.agrupar import Resultado
+    from clasificador.modelos import Grupo
+    from clasificador.muestras import comparar, filas_esperadas
+    hojas = [_fac("lote.pdf", f"0012-0000000{i}") for i in (1, 2, 3)]
+    for i, h in enumerate(hojas):
+        h.pagina = i
+    res = Resultado(grupos=[Grupo(numero=h.numero, copias=[h]) for h in hojas])
+    esperado = filas_esperadas(res)
+    assert [f["archivo"] for f in esperado] == ["lote.pdf", "lote.pdf#2", "lote.pdf#3"]
+    hojas[2].pagina = 5  # la tercera factura ya no está en su hoja
+    assert any("lote.pdf#3" in d for d in comparar(esperado, res))
+
+
 def test_cambio_de_catalogo_solo_reanaliza_lo_afectado(tmp_path):
     from clasificador.catalogo import firmas_catalogo
     from clasificador.escaneo import Cache

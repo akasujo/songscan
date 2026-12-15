@@ -267,6 +267,8 @@ class App(*Base):
                       border_color="#a5d6a7", hover_color=VERDE, command=self._configurar).pack(side="right", padx=14)
         ctk.CTkButton(cab, text="📊  Resumen mensual", width=150, fg_color="transparent", border_width=1,
                       border_color="#a5d6a7", hover_color=VERDE, command=self._resumen_mensual).pack(side="right")
+        ctk.CTkButton(cab, text="🧠  Enseñar documentos", width=170, fg_color="transparent", border_width=1,
+                      border_color="#a5d6a7", hover_color=VERDE, command=self._ensenar).pack(side="right", padx=(0, 10))
         self.sw_auto = ctk.CTkSwitch(cab, text="Procesar automáticamente", variable=self.auto,
                                      text_color="white", font=(FUENTE, 12), progress_color="#66bb6a",
                                      command=self._cambio_auto)
@@ -1350,6 +1352,183 @@ class App(*Base):
         ctk.CTkButton(v, text="Guardar", fg_color=VERDE, hover_color=VERDE_OSC, command=guardar).grid(
             row=5, column=1, padx=18, pady=20, sticky="e")
         v.grid_columnconfigure(0, weight=1)
+
+    # ================= enseñar documentos y muestras (sin consola) =================
+    def _ensenar(self) -> None:
+        """Sumar un documento de un cliente (asistente) y guardar/probar muestras, desde la ventana.
+        Todo corre en esta PC: lee los escaneos con el mismo OCR del programa, sin IA."""
+        if getattr(self, "_v_ensenar", None) is not None and self._v_ensenar.winfo_exists():
+            self._v_ensenar.lift()
+            return
+        v = self._v_ensenar = ctk.CTkToplevel(self, fg_color=FONDO)
+        v.title("Enseñar documentos")
+        v.geometry("860x680")
+        v.transient(self)
+        v.after(150, lambda: (v.lift(), v.focus_force()))
+        if icono().exists():
+            v.after(300, lambda: v.iconbitmap(str(icono())))
+        q: queue.Queue = queue.Queue()
+        ocupado = {"si": False}
+        botones: list[ctk.CTkButton] = []
+
+        tabs = ctk.CTkTabview(v, fg_color="white", segmented_button_selected_color=VERDE,
+                              segmented_button_selected_hover_color=VERDE_OSC, height=300)
+        tabs.pack(fill="x", padx=14, pady=(8, 6))
+        t1, t2 = tabs.add("Sumar un documento de un cliente"), tabs.add("Muestras")
+
+        def fila_carpeta(padre, titulo: str) -> ctk.StringVar:
+            ctk.CTkLabel(padre, text=titulo, font=(FUENTE, 12, "bold"), anchor="w").pack(fill="x", padx=12,
+                                                                                        pady=(8, 2))
+            f = ctk.CTkFrame(padre, fg_color="transparent")
+            f.pack(fill="x", padx=12)
+            var = ctk.StringVar()
+            ctk.CTkEntry(f, textvariable=var).pack(side="left", fill="x", expand=True, padx=(0, 6))
+            ctk.CTkButton(f, text="Elegir…", width=90, fg_color=VERDE, hover_color=VERDE_OSC,
+                          command=lambda: var.set(filedialog.askdirectory(parent=v, initialdir=var.get() or None)
+                                                  or var.get())).pack(side="left")
+            return var
+
+        def campo(padre, titulo: str, ejemplo: str) -> ctk.CTkEntry:
+            f = ctk.CTkFrame(padre, fg_color="transparent")
+            f.pack(fill="x", padx=12, pady=(8, 0))
+            ctk.CTkLabel(f, text=titulo, font=(FUENTE, 12, "bold"), width=190, anchor="w").pack(side="left")
+            e = ctk.CTkEntry(f, placeholder_text=ejemplo)  # sin variable: así se ve el ejemplo en gris
+            e.pack(side="left", fill="x", expand=True)
+            return e
+
+        # --- pestaña 1: asistente ---
+        ctk.CTkLabel(t1, justify="left", anchor="w", wraplength=780, font=(FUENTE, 12), text_color="#333", text=(
+            "Para que el programa reconozca un documento nuevo (remito conformado, parte, nota de recepción…): "
+            "escaneá de 4 a 10 facturas, cada una seguida de su documento, y dejalas en una carpeta. "
+            "El programa busca las frases que se repiten y dónde figura el número de factura, lo prueba "
+            "y te pregunta si lo guarda. Los escaneos no se tocan.")).pack(fill="x", padx=12, pady=(4, 0))
+        cliente = campo(t1, "Cliente", "por ejemplo: South")
+        documento = campo(t1, "Nombre del documento", "por ejemplo: Remito conformado")
+        carpeta1 = fila_carpeta(t1, "Carpeta con los ejemplos escaneados")
+
+        # --- pestaña 2: muestras ---
+        ctk.CTkLabel(t2, justify="left", anchor="w", wraplength=780, font=(FUENTE, 12), text_color="#333", text=(
+            "Una muestra es una carpeta de escaneos reales con su resultado correcto. Después de cada cambio "
+            "(un documento nuevo, una versión nueva) «Probar todas» controla que lo que ya andaba siga igual. "
+            "Las muestras quedan solo en esta PC.")).pack(fill="x", padx=12, pady=(4, 0))
+        carpeta2 = fila_carpeta(t2, "Carpeta con los escaneos")
+        nombre_m = campo(t2, "Nombre de la muestra", "por ejemplo: corporacion_diciembre (si queda vacío, el de la carpeta)")
+
+        ctk.CTkLabel(v, text="Qué va haciendo", font=(FUENTE, 13, "bold"), anchor="w").pack(fill="x", padx=16)
+        caja = ctk.CTkTextbox(v, font=("Consolas", 11), fg_color="white", wrap="word")
+        caja.pack(fill="both", expand=True, padx=14, pady=(2, 14))
+
+        def escribir(texto: str) -> None:
+            caja.insert("end", texto.rstrip() + "\n")
+            caja.see("end")
+
+        def confirmar(pregunta: str, defecto: bool) -> bool:
+            """Desde el hilo de trabajo: pide el Sí/No a la ventana y espera la respuesta."""
+            listo, resp = threading.Event(), {}
+            q.put(("pregunta", (pregunta, defecto, listo, resp)))
+            listo.wait()
+            return resp.get("si", False)
+
+        def correr(titulo: str, trabajo, al_terminar=None) -> None:
+            if ocupado["si"]:
+                return
+            ocupado["si"] = True
+            for b in botones:
+                b.configure(state="disabled")
+            caja.delete("1.0", "end")
+            escribir(f"⏳  {titulo}…")
+            aviso = lambda t: q.put(("log", t))  # noqa: E731
+
+            def hilo():
+                try:
+                    r = trabajo(aviso)
+                except Exception:
+                    q.put(("log", traceback.format_exc()))
+                    r = None
+                q.put(("fin", (r, al_terminar)))
+            threading.Thread(target=hilo, daemon=True).start()
+
+        def revisar() -> None:
+            if not v.winfo_exists():
+                return
+            try:
+                while True:
+                    tipo, dato = q.get_nowait()
+                    if tipo == "log":
+                        escribir(dato)
+                    elif tipo == "pregunta":
+                        pregunta, defecto, listo, resp = dato
+                        resp["si"] = messagebox.askyesno(TITULO, pregunta, parent=v,
+                                                         default="yes" if defecto else "no")
+                        listo.set()
+                    elif tipo == "fin":
+                        r, al_terminar = dato
+                        ocupado["si"] = False
+                        for b in botones:
+                            b.configure(state="normal")
+                        if al_terminar:
+                            al_terminar(r)
+            except queue.Empty:
+                pass
+            v.after(150, revisar)
+
+        def sumar() -> None:
+            c, d, carp = cliente.get().strip(), documento.get().strip(), carpeta1.get().strip()
+            if not c or not d or not carp or not Path(carp).is_dir():
+                messagebox.showwarning(TITULO, "Completá el cliente, el nombre del documento y una carpeta que exista.",
+                                       parent=v)
+                return
+            from .asistente import asistente
+
+            def listo(r):
+                if r:
+                    escribir("\n✅  Documento guardado. Las tandas con hojas sin identificar se vuelven a revisar solas.")
+                    self._revisar_tandas()
+                else:
+                    escribir("\nNo se guardó nada en el catálogo.")
+            correr("Leyendo los ejemplos (puede tardar unos minutos)",
+                   lambda aviso: asistente(Path(carp), self.cfg, c, d, interactivo=False, aviso=aviso,
+                                           confirmar=confirmar), listo)
+
+        def guardar_m() -> None:
+            carp = carpeta2.get().strip()
+            if not carp or not Path(carp).is_dir():
+                messagebox.showwarning(TITULO, "Elegí una carpeta que exista.", parent=v)
+                return
+            from .muestras import guardar_muestra
+            correr("Guardando la muestra",
+                   lambda aviso: guardar_muestra(Path(carp), nombre_m.get().strip(), self.cfg, interactivo=False,
+                                                 aviso=aviso, confirmar=confirmar))
+
+        def probar() -> None:
+            from .muestras import probar_muestras
+
+            def listo(r):
+                escribir("\n✅  Todas dan lo esperado." if r else "\n⚠  Hay diferencias: mirá la lista de arriba.")
+            correr("Probando todas las muestras (puede tardar varios minutos)",
+                   lambda aviso: probar_muestras(self.cfg, aviso=aviso), listo)
+
+        estilo = dict(fg_color=VERDE, hover_color=VERDE_OSC, font=(FUENTE, 12, "bold"), height=34)
+        b1 = ctk.CTkButton(t1, text="Empezar", width=160, command=sumar, **estilo)
+        b1.pack(anchor="e", padx=12, pady=(12, 4))
+        fb = ctk.CTkFrame(t2, fg_color="transparent")
+        fb.pack(fill="x", padx=12, pady=(12, 4))
+        b3 = ctk.CTkButton(fb, text="▶  Probar todas las muestras", width=220, command=probar,
+                           fg_color="white", text_color=VERDE, border_width=1, border_color=VERDE,
+                           hover_color=VERDE_CLARO, font=(FUENTE, 12), height=34)
+        b3.pack(side="left")
+        b2 = ctk.CTkButton(fb, text="Guardar como muestra", width=200, command=guardar_m, **estilo)
+        b2.pack(side="right")
+        botones += [b1, b2, b3]
+
+        def cerrar() -> None:
+            if ocupado["si"] and not messagebox.askyesno(
+                    TITULO, "Todavía está trabajando. Si cerrás, se corta y no se guarda nada.\n\n¿Cerrar igual?",
+                    parent=v):
+                return
+            v.destroy()
+        v.protocol("WM_DELETE_WINDOW", cerrar)
+        revisar()
 
     @staticmethod
     def _acceso_inicio() -> Path:
