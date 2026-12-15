@@ -66,7 +66,12 @@ invalidar la caché.
   (`tolerar_digito_faltante` en `config.yaml`).
 - `indice.csv` usa `;` como separador y BOM UTF-8, para que Excel en castellano lo abra directo.
 - Salida (decidido por el usuario, reemplaza "Con documentos / Sin documentos" de la especificación):
-  facturas sin problemas en `<lote>/<AAAA-MM-DD>/<Cliente>/`; las que hay que revisar siguen en `Otros`.
+  facturas sin problemas en `<salida>/Facturas por día/<AAAA-MM-DD>/<Cliente>/` (fecha de la factura), una
+  sola carpeta para todas las tandas, porque en la empresa las facturas se guardan en pilones por día y no
+  quieren verlas separadas por reclamo. `Otros`, `NC sin factura`, índice, LEEME y log siguen en la tanda.
+  El índice guarda la ruta relativa a la tanda (`../Facturas por día/...`); si una factura es «agregada» a
+  otra tanda lo dice `.agregados.json` (`agregados.es_agregada`), no la ruta. Al rehacer una tanda se borra
+  solo lo que figura en su manifiesto.
   Índice y app ordenados por día y luego cliente. Si se cambia la forma de las carpetas, subir
   `VERSION_SALIDA` en `clasificador/procesar.py` (las tandas ya procesadas se rehacen solas).
 - App de escritorio: `clasificador/app.py` (customtkinter + tkinterdnd2), `abrir_clasificador.bat`.

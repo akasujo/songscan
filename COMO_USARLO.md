@@ -83,13 +83,18 @@
      Un PDF que no abre (dañado) se avisa y se saltea.
    - Si ya hay un procesamiento en marcha (la ventana o la tarea nocturna), el otro espera o avisa
      y no hace nada: nunca trabajan dos a la vez sobre la misma carpeta de salida.
-3. Revisar en la carpeta de salida, dentro de la carpeta del lote:
-   - Una carpeta por **día** (fecha de la factura) y dentro una por **cliente**, con un PDF por
-     factura que lleva el número como nombre. Si tiene documentos (parte, remito, RECADV, nota de
+3. Revisar en la carpeta de salida:
+   - **`Facturas por día`**: una carpeta por **día** (fecha de la factura) y dentro una por
+     **cliente**, con un PDF por factura que lleva el número como nombre. Es una sola para todas las
+     tandas, igual que los pilones por día de la oficina: una factura de un reclamo queda en su día,
+     junto con las demás de ese día, y no separada en la carpeta del reclamo.
+   - En la carpeta de cada tanda quedan el índice, el log, `Otros` (lo que hay que revisar, con el
+     LEEME) y `NC sin factura`.
+   - El PDF de cada factura lleva el número como nombre. Si tiene documentos (parte, remito, RECADV, nota de
      crédito) van en el mismo PDF, después de la factura. Una factura sola, sin nada más, es lo
      normal para muchos clientes y no se marca como problema.
    - Una **nota de crédito o débito** cuya factura se escaneó otro día va en su propio PDF
-     (`NC 0012-00009356.pdf`), en la carpeta del cliente. En el índice figura qué factura corrige y en
+     (`NC 0012-00009356.pdf`), en la carpeta del día y del cliente. En el índice figura qué factura corrige y en
      qué tanda está. Si su factura no está en ninguna tanda escaneada, la nota va a la carpeta
      **`NC sin factura`** de su tanda; cuando se escanee la factura, la tanda se rehace sola y la nota
      pasa a la carpeta del cliente.

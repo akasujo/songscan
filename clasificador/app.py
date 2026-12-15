@@ -160,6 +160,7 @@ def _es_pdf(p: Path) -> bool:
 
 def _abrir(ruta: Path) -> None:
     """Abre un archivo o carpeta con el programa que tenga asignado Windows."""
+    ruta = Path(os.path.normpath(ruta))  # el índice guarda «../Facturas por día/...»
     if not ruta.exists():
         messagebox.showwarning(TITULO, f"No existe:\n{ruta}")
         return

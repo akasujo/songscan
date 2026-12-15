@@ -29,10 +29,13 @@ archivo de texto que explica cada caso.
 5. **Salida:**
 
 ```
+Salida/
+  Facturas por día/             todas las tandas juntas, como los pilones por día de la oficina
+    2026-03-10/                 un día (fecha de la factura)
+      CENCOSUD S.A/             un cliente
+        0012-000NNNNN.pdf       factura (ORIGINAL antes que DUPLICADO) + sus documentos, derechos
+  Resumen mensual por cliente.xlsx
 Salida/<lote>/
-  2026-03-10/                 un día (fecha de la factura)
-    CENCOSUD S.A/             un cliente
-      0012-000NNNNN.pdf       factura (ORIGINAL antes que DUPLICADO) + sus documentos, derechos
   Otros/            facturas con problemas, documentos sin asociar, listados
                     + "LEEME - Problemas de cada factura.txt"
   indice.csv        una fila por factura (se abre directo con Excel)

@@ -9,6 +9,7 @@ from .agrupar import Resultado
 from .modelos import Documento, Grupo, Pagina
 
 OTROS = "Otros"
+POR_DIA = "Facturas por día"  # en la carpeta de salida, para todas las tandas juntas
 NOTAS_SIN_FACTURA = "NC sin factura"
 SIN_FECHA = "Sin fecha"
 SIN_CLIENTE = "Sin cliente"
@@ -23,15 +24,17 @@ def nombre_carpeta(texto: str) -> str:
 
 
 def carpeta_grupo(g: Grupo) -> Path:
-    """Facturas sin problemas: Día / Cliente. Las que hay que revisar: Otros. Las notas de crédito o
-    débito cuya factura no se escaneó todavía: NC sin factura."""
+    """Facturas sin problemas: «Facturas por día» / Día / Cliente, una sola carpeta para todas las
+    tandas (en la empresa las facturas se guardan en pilones por día). Lo que hay que revisar: Otros,
+    y las notas de crédito o débito cuya factura no se escaneó todavía: NC sin factura; esas dos
+    quedan dentro de la carpeta de la tanda."""
     if g.tiene_problemas:
         return Path(OTROS)
     if g.sin_factura:
         return Path(NOTAS_SIN_FACTURA)
     f = g.factura
     cliente = nombre_carpeta(f.cliente or "") or (f"CUIT {f.cuit_receptor}" if f.cuit_receptor else SIN_CLIENTE)
-    return Path(f.fecha or SIN_FECHA) / cliente
+    return Path(POR_DIA) / (f.fecha or SIN_FECHA) / cliente
 
 
 def nombre_libre(carpeta: Path, base: str, ext: str = ".pdf", usados: set[str] | None = None) -> Path:
@@ -76,7 +79,7 @@ def paginas_de_grupo(g: Grupo) -> list[Pagina]:
 
 
 def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
-    """Escribe los PDF. Devuelve {id: ruta} para el índice y la lista de archivos creados."""
+    """Escribe los PDF (`salida` es la carpeta de la tanda). Devuelve {id: ruta} para el índice y la lista de archivos creados."""
     usados: set[str] = set()
     rutas_grupo: dict[int, Path] = {}
     rutas_doc: dict[int, Path] = {}
@@ -85,7 +88,8 @@ def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
             dueña, ruta = g.agregado_a
             rutas_grupo[id(g)] = salida.parent / dueña / ruta
             continue
-        carpeta = salida / carpeta_grupo(g)
+        rel = carpeta_grupo(g)
+        carpeta = (salida.parent if rel.parts[0] == POR_DIA else salida) / rel
         destino = nombre_libre(carpeta, g.numero, usados=usados)
         combinar(paginas_de_grupo(g), lote, destino)
         rutas_grupo[id(g)] = destino

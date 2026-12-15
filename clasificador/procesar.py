@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import posixpath
 import re
 import time
 from pathlib import Path
@@ -15,14 +17,15 @@ from .catalogo import cargar_catalogo, firma_de_tipo, firmas_catalogo
 from .clientes import Directorio, completar_clientes, nombres_aprendidos
 from .config import Config
 from .escaneo import Cache, Entrada, analizar_entradas, listar
-from .exportar import exportar
+from .exportar import POR_DIA, exportar
 from .reportar import escribir_indice, escribir_leeme, escribir_log, fila_grupo
 from . import agregados, correcciones
 
 MANIFIESTO = ".manifiesto.json"
 # Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
 # 2: facturas sin problemas en Día / Cliente (antes "Con documentos" / "Sin documentos").
-VERSION_SALIDA = 4
+# 5: facturas de todas las tandas juntas en «Facturas por día» / Día / Cliente.
+VERSION_SALIDA = 5
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -40,14 +43,18 @@ def _escribir_json(ruta: Path, datos: dict) -> None:
 
 
 def _limpiar_salida_anterior(destino: Path, manifiesto: dict) -> None:
-    """Borra SOLO los archivos que generó este programa en la corrida anterior."""
+    """Borra SOLO los archivos que generó este programa en la corrida anterior: los de la carpeta de
+    la tanda y sus facturas en «Facturas por día» (compartida con las otras tandas)."""
+    por_dia = (destino.parent / POR_DIA).resolve()
     for rel in manifiesto.get("archivos", []):
         ruta = (destino / rel).resolve()
-        if destino.resolve() in ruta.parents and ruta.is_file():
+        if (destino.resolve() in ruta.parents or por_dia in ruta.parents) and ruta.is_file():
             ruta.unlink()
-    for sub in sorted(destino.rglob("*"), reverse=True):
-        if sub.is_dir() and not any(sub.iterdir()):
-            sub.rmdir()
+    for base in (destino, destino.parent / POR_DIA):
+        if base.is_dir():
+            for sub in sorted(base.rglob("*"), reverse=True):
+                if sub.is_dir() and not any(sub.iterdir()):
+                    sub.rmdir()
 
 
 def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False,
@@ -116,7 +123,8 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     destino.mkdir(parents=True, exist_ok=True)
     rutas = exportar(res, entrada, destino)
     # Solo lo de esta tanda (una factura escaneada otra vez apunta al PDF de la tanda anterior).
-    creados = [r for r in rutas["grupos"].values() if destino in r.parents] + list(set(rutas["documentos"].values()))
+    creados = ([rutas["grupos"][id(g)] for g in res.grupos if not g.agregado_a and id(g) in rutas["grupos"]]
+               + list(set(rutas["documentos"].values())))
     creados.append(escribir_indice(res, rutas, destino))
     agregados.registrar_dueña(salida, lote, res, rutas, {g.numero: fila_grupo(g, rutas["grupos"].get(id(g)), destino)
                                                          for g in res.grupos}, aviso)
@@ -137,7 +145,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         "lote": lote, "entrada": str(entrada), "hashes": hashes, "version_salida": VERSION_SALIDA,
         "tango": firma_tango, "archivos_entrada": [e.rel for e in entradas],
         "catalogo": {t: firma_de_tipo(t, firmas) for t in sorted({p.tipo for p in paginas})},
-        "archivos": sorted(str(p.relative_to(destino)) for p in creados),
+        "archivos": sorted(Path(os.path.relpath(p, destino)).as_posix() for p in creados),
         "notas_sin_factura": sorted({_ref_nota(g) for g in res.grupos if g.sin_factura} - {None}),
         "agregados": {**{g.numero: g.agregado_a[0] for g in res.grupos if g.agregado_a}, **res.agregados_a_mano},
         "correcciones": correcciones.firma(datos_corr, hashes),
@@ -243,7 +251,7 @@ def _ubicar_facturas_de_notas(res: Resultado, salida: Path, lote: str) -> None:
     for tanda, fila in _facturas_de_otras_tandas(salida, lote):
         notas = sueltas.pop(fila.get("numero", ""), [])
         for g, o in notas:
-            donde = f"{tanda}/{fila.get('ruta_salida', '')}".rstrip("/")
+            donde = posixpath.normpath(f"{tanda}/{Path(fila.get('ruta_salida', '')).as_posix()}")
             g.observaciones[g.observaciones.index(o)] = (
                 f"Corrige la factura {fila['numero']}, que está en la tanda «{tanda}» ({donde}).")
         importe = importe_de_texto(fila.get("importe", ""))

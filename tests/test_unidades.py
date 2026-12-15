@@ -1,6 +1,7 @@
 """Pruebas rápidas: no necesitan escaneos ni Tesseract."""
 import base64
 import json
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -614,7 +615,7 @@ def test_factura_escaneada_dos_veces_va_al_mismo_pdf(tipos, tmp_path):
     fac = lambda a, copia: Pagina(archivo=a, pagina=0, hash=a, tipo="comprobante_propio", propio=True, tipo_cmp=1,
                                   numero="0012-00050101", copia=copia, tipo_nombre="Factura A",
                                   fecha="2026-12-10", cliente="DELTA")
-    pdf_a = salida / "Escaneo 2026-12-11" / "2026-12-10" / "DELTA" / "0012-00050101.pdf"
+    pdf_a = salida / "Facturas por día" / "2026-12-10" / "DELTA" / "0012-00050101.pdf"
 
     def hojas():
         with pymupdf.open(pdf_a) as d:
@@ -628,12 +629,13 @@ def test_factura_escaneada_dos_veces_va_al_mismo_pdf(tipos, tmp_path):
                  _doc("2_0003.pdf", "cencosud_parte_recepcion", "0012-00050101", n_propio="15-5201-7", carpeta="")]
     res = _tanda(tipos, salida, "Escaneo 2026-12-13", eb, paginas_b)
     g = res.grupos[0]
-    assert g.agregado_a == ("Escaneo 2026-12-11", "2026-12-10/DELTA/0012-00050101.pdf")
+    assert g.agregado_a == ("Escaneo 2026-12-11", "../Facturas por día/2026-12-10/DELTA/0012-00050101.pdf")
     assert hojas() == ["1_0001.pdf", "2_0002.pdf", "2_0003.pdf"]  # el ORIGINAL repetido no se agrega
     assert not (salida / "Escaneo 2026-12-13" / "2026-12-10").exists()
     with open(salida / "Escaneo 2026-12-13" / "indice.csv", encoding="utf-8-sig") as fh:
         fila_b = next(csv.DictReader(fh, delimiter=";"))
-    assert fila_b["ruta_salida"].startswith("..") and "Ya se había escaneado" in fila_b["motivo"]
+    assert Path(fila_b["ruta_salida"]).as_posix() == "../Facturas por día/2026-12-10/DELTA/0012-00050101.pdf"
+    assert "Ya se había escaneado" in fila_b["motivo"]
     with open(salida / "Escaneo 2026-12-11" / "indice.csv", encoding="utf-8-sig") as fh:
         fila_a = next(csv.DictReader(fh, delimiter=";"))
     assert "15-5201-7 (tanda Escaneo 2026-12-13)" in fila_a["documentos_asociados"]
@@ -896,3 +898,29 @@ def test_corregir_numero_mal_leido_nota_y_mandar_a_otros(tipos, tmp_path):
     # La factura mandada a Otros se puede volver atrás desde la ventana.
     items = correcciones.para_corregir(res, {"grupos": {}, "documentos": {}}, tmp_path)["items"]
     assert any(i.get("en_otros") and i["tipo"] == "numero" for i in items)
+
+
+def test_facturas_de_varias_tandas_van_juntas_por_dia(tipos, tmp_path):
+    """Las facturas de todas las tandas quedan en «Facturas por día» / Día / Cliente; rehacer una tanda
+    borra solo lo suyo, nunca lo de otra tanda que comparte el mismo día."""
+    import os
+    from clasificador.procesar import _limpiar_salida_anterior
+    salida = tmp_path / "Salida"
+    fac = lambda a, n: Pagina(archivo=a, pagina=0, hash=a, tipo="comprobante_propio", propio=True, tipo_cmp=1,
+                              numero=n, copia="ORIGINAL", tipo_nombre="Factura A", fecha="2026-12-10", cliente="DELTA")
+    archivos = {}
+    for nombre, a, n in (("Escaneo 2026-12-11", "1_0001.pdf", "0012-00050101"),
+                         ("Reclamo cencosud", "2_0001.pdf", "0012-00050102")):
+        e = tmp_path / nombre
+        e.mkdir()
+        _pdf(e / a, a)
+        _tanda(tipos, salida, nombre, e, [fac(a, n)])
+        archivos[nombre] = [os.path.relpath(salida / "Facturas por día" / "2026-12-10" / "DELTA" / f"{n}.pdf",
+                                            salida / nombre)]
+    dia = salida / "Facturas por día" / "2026-12-10" / "DELTA"
+    assert sorted(p.name for p in dia.iterdir()) == ["0012-00050101.pdf", "0012-00050102.pdf"]
+    assert not (salida / "Escaneo 2026-12-11" / "2026-12-10").exists()
+    _limpiar_salida_anterior(salida / "Escaneo 2026-12-11", {"archivos": archivos["Escaneo 2026-12-11"]})
+    assert sorted(p.name for p in dia.iterdir()) == ["0012-00050102.pdf"]
+    _limpiar_salida_anterior(salida / "Reclamo cencosud", {"archivos": archivos["Reclamo cencosud"]})
+    assert not (salida / "Facturas por día" / "2026-12-10").exists()

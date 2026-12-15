@@ -61,18 +61,25 @@ def test_facturas_con_problemas(corrida):
         assert problemas == {f["factura"] for f in esperado if f["nota"] == "PROBLEMA"}
 
 
+def _pdfs(destino, salida):
+    """Los PDF de la tanda: los de su carpeta y sus facturas en «Facturas por día» (la corrida es la única
+    tanda de esa salida)."""
+    return [*destino.rglob("*.pdf"), *(salida / "Facturas por día").rglob("*.pdf")]
+
+
 def test_salida_y_pdf(corrida):
-    _, res, destino, esperado, _, _ = corrida
+    _, res, destino, esperado, _, salida = corrida
     import pymupdf
     facturas = {f["factura"] for f in esperado if f["factura"]}
-    pdfs = {p.stem for p in destino.rglob("*.pdf") if re.fullmatch(r"(?:N[CD] )?\d{4}-\d{8}", p.stem)}
+    pdfs = {p.stem for p in _pdfs(destino, salida) if re.fullmatch(r"(?:N[CD] )?\d{4}-\d{8}", p.stem)}
     assert pdfs == facturas
-    # Cada PDF tiene todas las páginas de su grupo, y las facturas sin problemas van a Día / Cliente.
+    # Cada PDF tiene todas las páginas de su grupo, y las facturas sin problemas van a
+    # «Facturas por día» / Día / Cliente, fuera de la carpeta de la tanda.
     for g in res.grupos:
-        ruta = next(destino.rglob(f"{g.numero}.pdf"))
+        ruta = next(p for p in _pdfs(destino, salida) if p.name == f"{g.numero}.pdf")
         n = len(g.copias) + sum(len(d.paginas) for d in g.documentos)
         assert pymupdf.open(ruta).page_count == n
-        rel = ruta.relative_to(destino).parts
+        rel = ruta.relative_to(destino if destino in ruta.parents else salida / "Facturas por día").parts
         if g.tiene_problemas:
             assert rel[0] == "Otros"
         elif g.sin_factura:  # nota de crédito o débito cuya factura no se escaneó todavía
@@ -86,10 +93,10 @@ def test_salida_y_pdf(corrida):
 
 def test_idempotente_y_originales_intactos(corrida):
     _, _, destino, _, lote, salida = corrida
-    antes = sorted(p.relative_to(destino) for p in destino.rglob("*") if p.is_file())
+    antes = sorted(p.relative_to(salida) for p in salida.rglob("*") if p.is_file())
     res, _ = procesar_lote(lote, salida, cargar_config(), aviso=lambda *_: None)
     assert res is None  # no cambió nada: no se rehace
-    despues = sorted(p.relative_to(destino) for p in destino.rglob("*") if p.is_file())
+    despues = sorted(p.relative_to(salida) for p in salida.rglob("*") if p.is_file())
     assert antes == despues
     # Un archivo copiado a otro lote no se duplica.
     otro = salida.parent / (salida.name + "_otro_lote")

@@ -41,9 +41,11 @@ def guardar(salida: Path, datos: dict) -> None:
     tmp.replace(ruta)
 
 
-def es_agregada(fila: dict) -> bool:
-    """Fila de una tanda cuya factura se agregó al PDF de otra tanda (no es la dueña)."""
-    return fila.get("ruta_salida", "").startswith("..")
+def es_agregada(fila: dict, tanda: str, datos: dict) -> bool:
+    """Fila de una tanda cuya factura se agregó al PDF de otra tanda (no es la dueña). Las facturas de
+    todas las tandas están en «Facturas por día», así que la ruta no alcanza: lo dice el registro."""
+    dueña = datos.get(fila.get("numero", ""), {}).get("tanda")
+    return dueña is not None and dueña != tanda
 
 
 def _paginas(pdf: Path) -> int:
@@ -148,11 +150,11 @@ def unir_con_otras_tandas(res, salida: Path, tanda: str, entrada: Path, facturas
     siguen en Otros, con una observación que dice dónde está la otra."""
     from .reportar import _desc_doc  # evita la importación circular
 
+    datos = leer(salida)
     otras: dict[str, tuple[str, dict]] = {}
     for t, fila in facturas_otras:
-        if fila.get("estado") == "OK" and not es_agregada(fila) and fila.get("numero"):
+        if fila.get("estado") == "OK" and not es_agregada(fila, t, datos) and fila.get("numero"):
             otras.setdefault(fila["numero"], (t, fila))
-    datos = leer(salida)
     tocadas = set()
     for g in res.grupos:
         if g.es_nota or g.numero not in otras:
