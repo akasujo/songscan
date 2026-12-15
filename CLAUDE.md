@@ -70,6 +70,8 @@ invalidar la caché.
   Índice y app ordenados por día y luego cliente. Si se cambia la forma de las carpetas, subir
   `VERSION_SALIDA` en `clasificador/procesar.py` (las tandas ya procesadas se rehacen solas).
 - App de escritorio: `clasificador/app.py` (customtkinter + tkinterdnd2), `abrir_clasificador.bat`.
+- Búsqueda de la ventana: `clasificador/buscar.py` (sin tkinter, probado en `tests/test_buscar.py`).
+  Lo importante para el usuario es encontrar por número de factura: corto, completo o como en Tango.
 - Nombre del cliente (`clasificador/clientes.py`): config.yaml > escrito a mano en la ventana (pestaña
   «Nombres de clientes», `_a_mano`) > Tango (por número de factura) > CUIT aprendido de Tango >
   razón social por OCR **votada** por CUIT > "CUIT xx-…". La votación junta una lectura por factura

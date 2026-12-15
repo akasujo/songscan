@@ -93,7 +93,7 @@
      otra tanda; no se arma otro PDF. En el índice de la tanda nueva figura dónde quedó, y el de la tanda
      vieja dice qué se le agregó. Rehacer cualquiera de las dos da lo mismo.
    - **Buscar:** en la barra de arriba de la ventana se escribe el número de factura (sin ceros
-     adelante, por ejemplo `45570`), el de un parte, RECADV o remito, la orden de compra o la sucursal.
+     adelante, por ejemplo `45570`, o completo, también como sale en Tango: `A0001200045570`), el de un parte, RECADV o remito, la orden de compra o la sucursal.
      Los remitos propios se encuentran por su número aunque no se hayan escaneado: alcanza con que
      figuren en la factura (columna `remitos` del índice). La orden de compra está en la columna
      `orden_compra` y en la hoja Detalle del resumen mensual.
