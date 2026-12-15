@@ -22,7 +22,7 @@ from . import agregados, correcciones
 MANIFIESTO = ".manifiesto.json"
 # Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
 # 2: facturas sin problemas en Día / Cliente (antes "Con documentos" / "Sin documentos").
-VERSION_SALIDA = 3
+VERSION_SALIDA = 4
 
 
 def _leer_json(ruta: Path) -> dict:

@@ -50,13 +50,25 @@
      Rojo = con problemas, amarillo = sin documentos, violeta = diferencias para revisar. Al elegir una
      factura se ve abajo el motivo; **doble clic abre el PDF**. Las pestañas *Problemas y avisos* y
      *Registro* muestran el LEEME y el log.
-   - **✏ Corregir…** (cuando la tanda tiene problemas): para cada documento que el programa no pudo
-     asociar seguro, se elige o escribe el número de la factura con la que va (alcanza con `50101`), o
-     *No va con ninguna factura*; para una factura sin número legible, se escribe su número. *Ver* abre
-     el PDF. Al guardar, la tanda se rehace sola y la factura pasa a la carpeta de su cliente, con la
-     anotación "asociado a mano". Las correcciones quedan en `.correcciones.json` de la carpeta de
-     resultados (por contenido de cada hoja: valen aunque se rehaga la tanda). Los escaneos no se tocan.
-     Si se elige una factura de otra tanda, el documento se agrega al PDF de esa factura.
+   - **✏ Corregir…** (en rojo si la tanda tiene algo para revisar; se puede usar siempre). Sirve para
+     todo lo que el programa leyó o juntó mal:
+     - el **número de una factura** que no se pudo leer o se leyó mal;
+     - **con qué factura va** un remito, parte, orden de compra u hoja sin identificar;
+     - **qué factura corrige** una nota de crédito o débito;
+     - **mandar a Otros** algo que no va con ninguna factura (también una factura que no es nuestra);
+     - **deshacer** una corrección hecha antes (vuelve a lo que había leído el programa).
+
+     Arriba se elige qué mostrar: *Para revisar* (lo que tiene problemas), *Factura elegida* (si antes se
+     tocó una factura en la lista) o *Todo*, y se puede buscar por número de factura, NC, remito u OC.
+     *Ver* abre el papel. En cada caso se elige de la lista o se escribe el número: alcanza con los
+     últimos números (`50101`); también se acepta completo o como sale en Tango (`A0001200050101`).
+     El programa no deja guardar si algo está mal escrito, y pregunta si el número es dudoso: si hay
+     varias facturas que terminan igual, si el número salió cortado (`2045` → ¿20451 o 20452?), si la
+     factura no está escaneada, si ya existe otra con ese número o si el número había salido del código
+     QR. Antes de guardar muestra un resumen de los cambios. Al guardar, la tanda se rehace sola con la
+     anotación "asociado a mano". Si se elige una factura de otra tanda, el documento se agrega al PDF de
+     esa factura. Las correcciones quedan en `.correcciones.json` de la carpeta de resultados (por el
+     contenido de cada hoja: valen aunque se rehaga la tanda). **Los escaneos no se tocan.**
    - **📊 Resumen mensual** arma y abre `Resumen mensual por cliente.xlsx` (se actualiza solo después de
      cada tanda): una hoja por mes con una fila por cliente (facturas, importe, con y sin documentos, con
      problemas, con diferencias, notas de crédito y débito, neto) y una hoja *Detalle* para filtrar.

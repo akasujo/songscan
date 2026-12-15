@@ -87,6 +87,11 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
   esperados de las muestras nuevas los armó Claude con el resultado del programa: falta que el
   usuario los confirme.
 
+- 15/12: el usuario pidió poder corregir a mano todo ("a prueba de boludos"). Versión 1.3.0: ventana
+  «Corregir…» con todos los casos, validación y resumen; NC de facturas MiPyME (punto de venta 13).
+  Probado con los escaneos de Drive en una ventana real (Xvfb + Python 3.12 con tkinter): NC ambigua de
+  Grupo L pasada a su factura y deshecha, remito pasado a otra factura, factura a Otros y de vuelta.
+
 ## Datos de contexto
 
 - Emisor: Industrias Alimenticias Song S.A., CUIT 30-65558762-0, punto de venta 12.

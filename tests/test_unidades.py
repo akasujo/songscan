@@ -664,8 +664,11 @@ def test_correcciones_a_mano(tipos, tmp_path):
     res = agrupar([fac, parte, sin_num, recadv], tipos, PISTAS)
     assert all(g.problemas for g in res.grupos)  # parte con otro número; factura sin número (+ RECADV)
     items = correcciones.para_corregir(res, {"grupos": {}, "documentos": {}}, tmp_path)["items"]
-    assert [i["tipo"] for i in items] == ["documento", "factura", "documento"]
-    assert items[0]["sugerida"] == "0012-00050101" and items[0]["leido"] == "1200059999"
+    # Se ofrece todo (cada factura y cada documento); lo que tiene problemas lo dice.
+    assert [(i["tipo"], i["que"], bool(i["problema"])) for i in items] == [
+        ("numero", "factura", False), ("factura", "documento", True),
+        ("numero", "factura", True), ("factura", "documento", True)]
+    assert items[1]["actual"] == "0012-00050101" and items[1]["leido"] == "1200059999"
 
     assert correcciones.numero("50107", [12]) == "0012-00050107"
     correcciones.guardar(tmp_path, {
@@ -823,3 +826,73 @@ def test_orden_de_compra_de_corporacion(tipos):
     res = agrupar([f1, f2, oc], tipos)
     g1 = next(g for g in res.grupos if g.numero == "0012-00039999")
     assert len(g1.documentos) == 1 and not g1.problemas and not g1.observaciones
+
+
+def test_punto_de_venta_mipyme():
+    """El 13 (facturas MiPyME) se respeta si está escrito; lo dudoso o sin punto de venta va al 12."""
+    pvs = [12, 13]
+    assert normalizar_comprobante("0001300000204", pvs) == "0013-00000204"
+    assert normalizar_comprobante("A0001200046153", pvs) == "0012-00046153"
+    assert normalizar_comprobante("0018-00045570", pvs) == "0012-00045570"
+    assert normalizar_comprobante("45570", pvs) == "0012-00045570"
+    assert normalizar_comprobante("12-45570", pvs) == "0012-00045570"
+
+
+def test_nota_de_factura_mipyme_con_otro_punto_de_venta(tipos):
+    """Una NC que indica 0012-00000204 cuando la factura escaneada es la MiPyME 0013-00000204 (o al revés)."""
+    fce = _fac("1_0001.pdf", "0013-00000204", carpeta="")
+    res = agrupar([fce, _nota("1_0002.pdf", "0013-00000130", "0012-00000204")], tipos)
+    assert len(res.grupos) == 1 and len(res.grupos[0].documentos) == 1
+    assert "otro punto de venta" in res.grupos[0].observaciones[0] and not res.grupos[0].problemas
+    # Si hay dos facturas con ese número (una en cada punto de venta), no se adivina: va con la que dice.
+    otra = _fac("1_0003.pdf", "0012-00000204", carpeta="")
+    res = agrupar([fce, otra, _nota("1_0004.pdf", "0013-00000131", "0012-00000204")], tipos)
+    assert next(g for g in res.grupos if g.numero == "0012-00000204").documentos
+    assert not next(g for g in res.grupos if g.numero == "0013-00000204").documentos
+
+
+def test_resolver_lo_que_escribe_la_persona():
+    from clasificador.correcciones import resolver
+    conocidas = {"0012-00050101": "t1", "0012-00000204": "t1", "0013-00000204": "t2"}
+    assert resolver("50101", conocidas, [12, 13]).numero == "0012-00050101"
+    assert resolver(" FAC A 0012-00050101 ", conocidas, [12, 13]).numero == "0012-00050101"
+    assert resolver("A0001300000204", conocidas, [12, 13]).numero == "0013-00000204"
+    r = resolver("204", conocidas, [12, 13])            # dos facturas terminan así: no se adivina
+    assert r.numero is None and "0013-00000204" in r.error
+    conocidas2 = {**conocidas, "0012-00020451": "t3", "0012-00020452": "t3"}
+    r = resolver("2045", conocidas2, [12, 13])          # número cortado: se pregunta, no se adivina
+    assert r.numero is None and "20451 o 20452" in r.error
+    r = resolver("77777", conocidas, [12, 13])          # no está escaneada: se puede, pero se avisa
+    assert r.numero == "0012-00077777" and "no está" in r.aviso
+    for malo in ("", "hola", "12", "5o101", "1234567890123456"):
+        assert resolver(malo, conocidas, [12, 13]).error, malo
+
+
+def test_combinar_correcciones_de_una_hoja():
+    from clasificador.correcciones import combinar
+    previa = {"numero": "0012-00000001", "cuando": "ayer"}
+    assert combinar(previa, {"factura": "0012-00000002"}) == {"numero": "0012-00000001", "factura": "0012-00000002"}
+    assert combinar(previa, {"otro": True}) == {"otro": True}
+    assert combinar({"otro": True}, {"factura": "0012-00000002"}) == {"factura": "0012-00000002"}
+    assert combinar(previa, {}, quitar=("numero",)) == {}   # deshacer: se borra
+
+
+def test_corregir_numero_mal_leido_nota_y_mandar_a_otros(tipos, tmp_path):
+    from clasificador import correcciones
+    mal = _fac("1_0001.pdf", "0012-00058101", carpeta="")       # se leyó 58101 y es 50101
+    nota = _nota("1_0002.pdf", "0012-00000777", "0012-00099999")  # dice una factura equivocada
+    basura = _fac("1_0003.pdf", "0012-00011111", carpeta="")    # no es una factura nuestra
+    paginas = [mal, nota, basura]
+    correcciones.guardar(tmp_path, {
+        correcciones.clave(mal): {"numero": "0012-00050101"},
+        correcciones.clave(nota): {"factura": "0012-00050101"},
+        correcciones.clave(basura): {"otro": True}})
+    assert correcciones.aplicar(paginas, correcciones.leer(tmp_path)) == 3
+    res = agrupar(paginas, tipos)
+    assert [g.numero for g in res.grupos] == ["0012-00050101"]
+    assert res.grupos[0].documentos[0].principal.numero == "0012-00000777"
+    assert len(res.otros) == 1 and res.otros[0].principal.numero == "0012-00011111"
+    assert any("se corrigió a mano" in a for a in mal.avisos)
+    # La factura mandada a Otros se puede volver atrás desde la ventana.
+    items = correcciones.para_corregir(res, {"grupos": {}, "documentos": {}}, tmp_path)["items"]
+    assert any(i.get("en_otros") and i["tipo"] == "numero" for i in items)

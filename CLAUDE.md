@@ -95,8 +95,18 @@ invalidar la caché.
   fila de la tanda nueva apunta con `../<tanda>/...`. Si la dueña se rehace y la factura ya no está bien,
   la otra se rehace sola (`procesar.hay_que_rehacer`).
 - Correcciones a mano (`clasificador/correcciones.py`, `<salida>/.correcciones.json`, por hash de archivo
-  y página): factura de un documento, número de una factura ilegible u "otro". La tanda guarda
-  `.para_corregir.json` para la ventana y la huella de sus correcciones en el manifiesto.
+  y página): número de cualquier factura o nota (`numero`), factura de un documento o nota (`factura`),
+  "otro" (también una factura: `agrupar` mira `p.otro` antes que `es_factura`), y deshacer. Una hoja puede
+  tener número y factura a la vez (`combinar`). La tanda guarda `.para_corregir.json` con TODO (cada
+  factura, documento y nota, con `problema` si hay) y la huella de sus correcciones en el manifiesto.
+  El usuario pidió que sea "a prueba de errores": `resolver` interpreta lo escrito (corto, completo o
+  como en Tango), no adivina si hay varias facturas posibles o el número está cortado, avisa si no
+  existe, si ya existe otra igual o si salió del QR, y la ventana muestra un resumen antes de guardar.
+  La ventana (`App._corregir`) vigila el cuadro de búsqueda cada 300 ms (anda también al pegar).
+- Puntos de venta (`config.yaml`): `[12, 13]`. El primero es el principal y se usa cuando el número
+  viene sin punto de venta o con uno ilegible; el 13 (facturas MiPyME) solo si está escrito. Una NC
+  que indica una factura que no está, pero hay una sola con el mismo número en otro punto de venta, se
+  asocia a esa con una observación.
 - Resumen mensual por cliente (`clasificador/resumen.py`): Excel desde todos los índices, sin repetir
   números; se arma después de procesar.
 - Remitos propios (sobre todo Corporación Afiliada del Sur): tipo `catalogo/propios/remito_propio.yaml`

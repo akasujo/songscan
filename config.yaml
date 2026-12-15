@@ -4,7 +4,8 @@
 emisor:
   razon_social: Industrias Alimenticias Song S.A.
   cuit: "30655587620"
-  puntos_de_venta: [12]
+  # El primero es el principal (se usa cuando el número viene sin punto de venta). 13: facturas MiPyME.
+  puntos_de_venta: [12, 13]
 
 # Nombre de cada cliente según el CUIT que trae el QR de la factura (más confiable que el OCR).
 # Más adelante se puede completar desde un listado exportado de Tango.

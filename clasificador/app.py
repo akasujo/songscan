@@ -744,7 +744,8 @@ class App(*Base):
         self._filtrar(self.filtro.get())
         destino = self.salida / t.nombre
         if (destino / correcciones.PARA_CORREGIR).exists() and t.estado in ("lista", "problemas"):
-            self.btn_corregir.configure(state="normal", fg_color=ROJO)
+            # Siempre se puede corregir; en rojo si hay algo para revisar.
+            self.btn_corregir.configure(state="normal", fg_color=ROJO if t.estado == "problemas" else AZUL)
         else:
             self.btn_corregir.configure(state="disabled", fg_color="#cfd8dc")
         # El LEEME se guarda dentro de Otros (junto a lo que hay que revisar).
@@ -878,101 +879,237 @@ class App(*Base):
 
     # ================= corrección a mano =================
     def _corregir(self) -> None:
-        """Ventana para indicar a qué factura va cada documento con problema (o el número de una factura
-        que no se pudo leer). Se guarda en .correcciones.json y la tanda se rehace sola."""
+        """Ventana para corregir a mano lo que el programa leyó o juntó mal: el número de una factura o nota,
+        con qué factura va un documento, qué factura corrige una nota, mandar algo a Otros o deshacer una
+        corrección. Valida todo antes de guardar y muestra un resumen. Se guarda en .correcciones.json y la
+        tanda se rehace sola; los escaneos originales no se tocan."""
         if not self.seleccion:
             return
         nombre = self.seleccion
         destino = self.salida / nombre
         items = _leer_json(destino / correcciones.PARA_CORREGIR).get("items", [])
         if not items:
-            messagebox.showinfo(TITULO, "En esta tanda no hay nada para corregir.")
+            messagebox.showinfo(TITULO, "Esta tanda no tiene nada para corregir. Si recién se actualizó el "
+                                        "programa, tocá «Rehacer» y probá de nuevo.")
             return
-        fila = self._fila_elegida()
-        if fila and any(i.get("factura_de") == fila.get("numero") for i in items):
-            items = [i for i in items if i.get("factura_de") == fila.get("numero")]
+        if any("que" not in it for it in items):
+            messagebox.showinfo(TITULO, "Esta tanda se procesó con una versión anterior del programa. Tocá "
+                                        "«Rehacer» (tarda unos segundos) y después «Corregir…» otra vez.")
+            return
+        for i, it in enumerate(items):
+            it["_id"] = i
         previas = correcciones.leer(self.salida)
+        pvs = self.cfg.puntos_de_venta
+        conocidas = {f.get("numero", ""): t for t, f in self._todas_las_facturas()
+                     if f.get("numero") and not f["numero"].startswith(("NC", "ND", "SIN NUMERO"))}
+        fila = self._fila_elegida()
+        de_la_fila = [it for it in items if fila and it.get("factura_de") == fila.get("numero")]
+
+        SIN_CAMBIOS = "(sin cambios)"
+        A_OTROS = "Mandar a Otros (no va con ninguna factura)"
+        DESHACER = "↩ Deshacer mi corrección"
+        MODOS = ("Para revisar", "Factura elegida", "Todo")
+        MAXIMO = 40
+        elecciones: dict[int, str] = {}
+        dibujados: list[tuple[dict, ctk.CTkComboBox]] = []
+
+        def hecha(it) -> dict | None:
+            return next((previas[k] for k in it["claves"] if k in previas), None)
 
         v = ctk.CTkToplevel(self, fg_color=FONDO)
         v.title(f"Corregir - {nombre}")
-        v.geometry(f"900x{min(220 + 120 * len(items), 640)}")
+        v.geometry("1040x720")
         v.transient(self)
         v.after(150, lambda: (v.lift(), v.focus_force(), v.grab_set()))
-        ctk.CTkLabel(v, font=(FUENTE, 13), justify="left", anchor="w", wraplength=860, text=(
-            "Para cada documento, elegí o escribí el número de la factura con la que va (alcanza con los "
-            "últimos números, p. ej. 50101). Lo que quede en «sin cambios» no se toca. Los escaneos "
-            "originales no se modifican: la corrección se guarda aparte y la tanda se rehace sola.")).pack(
-            fill="x", padx=18, pady=(14, 6))
+        ctk.CTkLabel(v, font=(FUENTE, 13), justify="left", anchor="w", wraplength=940, text=(
+            "1. Buscá lo que querés corregir (o elegí «Para revisar»).   2. Tocá «Ver» para mirar el papel.   "
+            "3. Elegí o escribí el número correcto (alcanza con los últimos números, por ejemplo 50101).\n"
+            "Lo que quede en «(sin cambios)» no se toca. Antes de guardar se muestra un resumen. Los escaneos "
+            "originales nunca se modifican.")).pack(fill="x", padx=18, pady=(14, 6))
+        barra = ctk.CTkFrame(v, fg_color="transparent")
+        barra.pack(fill="x", padx=18, pady=(0, 6))
+        modo = ctk.StringVar(value=("Factura elegida" if de_la_fila else "Para revisar"
+                                    if any(it["problema"] or it.get("a_mano") or it.get("en_otros") for it in items)
+                                    else "Todo"))
+        ctk.CTkSegmentedButton(barra, values=list(MODOS), variable=modo,
+                               command=lambda _: (caja.delete(0, "end"), dibujar())).pack(side="left")
+        caja = ctk.CTkEntry(barra, width=330, placeholder_text="Buscar: número de factura, NC, remito u OC")
+        caja.pack(side="left", padx=10)
+        lbl_cuantos = ctk.CTkLabel(barra, text="", font=(FUENTE, 12), text_color=GRIS)
+        lbl_cuantos.pack(side="left")
         lista = ctk.CTkScrollableFrame(v, fg_color="transparent")
         lista.pack(fill="both", expand=True, padx=12)
-        SIN_CAMBIOS, NINGUNA = "(sin cambios)", "No va con ninguna factura"
-        campos = []
-        for it in items:
-            caja = ctk.CTkFrame(lista, fg_color="white", corner_radius=10)
-            caja.pack(fill="x", pady=5, padx=4)
-            caja.grid_columnconfigure(0, weight=1)
-            es_factura = it["tipo"] == "factura"
-            titulo = ("🧾 " if es_factura else "📄 ") + it["descripcion"]
-            if it.get("factura_de") and not es_factura:
-                titulo += f"   ·   ahora con la factura {it['factura_de']}"
-            ctk.CTkLabel(caja, text=titulo, font=(FUENTE, 13, "bold"), anchor="w", justify="left",
-                         wraplength=500).grid(
-                row=0, column=0, sticky="w", padx=12, pady=(8, 0))
-            detalle = it.get("problema", "")
-            if it.get("leido"):
-                detalle += f"  (se leyó: «{it['leido']}»)"
-            ctk.CTkLabel(caja, text=detalle, font=(FUENTE, 12), text_color=ROJO, anchor="w", justify="left",
-                         wraplength=500).grid(row=1, column=0, sticky="w", padx=12, pady=(0, 8))
-            hecha = next((previas[k] for k in it["claves"] if k in previas), None)
-            if hecha:
-                ya = hecha.get("factura") or hecha.get("numero") or NINGUNA
-                ctk.CTkLabel(caja, text=f"Ya corregido a mano: {ya} ({hecha.get('cuando', '')})", font=(FUENTE, 11),
-                             text_color=VERDE, anchor="w").grid(row=2, column=0, sticky="w", padx=12)
-            ctk.CTkLabel(caja, text="Número de la factura:" if es_factura else "Va con la factura:",
-                         font=(FUENTE, 12), anchor="w").grid(row=0, column=1, sticky="w", padx=6, pady=(8, 0))
+
+        def visibles() -> list[dict]:
+            q = re.sub(r"\D", "", caja.get()).lstrip("0")
+            if q:
+                return [it for it in items if any(n.lstrip("0").endswith(q) or (len(q) >= 5 and q in n)
+                                                  for n in it.get("buscar", "").split())]
+            if modo.get() == "Factura elegida":
+                return de_la_fila
+            if modo.get() == "Todo":
+                return items
+            return [it for it in items if it["problema"] or it.get("a_mano") or it.get("en_otros")]
+
+        def cosechar() -> None:
+            for it, combo in dibujados:
+                elecciones[it["_id"]] = combo.get().strip()
+
+        def dibujar(*_) -> None:
+            cosechar()
+            dibujados.clear()
+            for w in lista.winfo_children():
+                w.destroy()
+            vis = visibles()
+            if not vis:
+                texto = ("No hay nada con ese número en esta tanda." if caja.get().strip() else
+                         "Elegí una factura en la lista de la tanda antes de tocar «Corregir…»."
+                         if modo.get() == "Factura elegida" else "No hay nada para revisar en esta tanda. "
+                         "Si algo quedó mal igual, buscalo por número o elegí «Todo».")
+                ctk.CTkLabel(lista, text=texto, font=(FUENTE, 13), text_color=GRIS).pack(pady=30)
+            for it in vis[:MAXIMO]:
+                tarjeta(it)
+            lbl_cuantos.configure(text=(f"{len(vis)} para mirar" if len(vis) <= MAXIMO else
+                                        f"se muestran {MAXIMO} de {len(vis)}: buscá por número"))
+            lista._parent_canvas.yview_moveto(0)
+
+        def tarjeta(it: dict) -> None:
+            caja_t = ctk.CTkFrame(lista, fg_color="white", corner_radius=10,
+                                  border_width=2 if it["problema"] else 0, border_color=ROJO_CLARO)
+            caja_t.pack(fill="x", pady=5, padx=4)
+            caja_t.grid_columnconfigure(0, weight=1, minsize=490)
+            es_numero = it["tipo"] == "numero"
+            icono = {"factura": "🧾 ", "nota": "📝 "}.get(it["que"], "📄 ")
+            ctk.CTkLabel(caja_t, text=icono + it["descripcion"], font=(FUENTE, 14, "bold"), anchor="w",
+                         justify="left", wraplength=470).grid(row=0, column=0, sticky="w", padx=12, pady=(8, 0))
+            if it.get("en_otros"):
+                estado = "Ahora está en Otros (no va con ninguna factura)."
+            elif es_numero:
+                estado = (f"Número leído: {it['actual']}" if it["actual"] else "No se pudo leer el número.")
+                if it.get("qr"):
+                    estado += "  (salió del código QR: casi seguro está bien)"
+            elif it["que"] == "nota":
+                estado = (f"Corrige la factura {it['actual']}" if it["actual"]
+                          else "No se sabe qué factura corrige.")
+            else:
+                estado = (f"Ahora está con la factura {it['actual']}" if it["actual"]
+                          else "Ahora no está con ninguna factura.")
+            if it.get("leido") and not es_numero:
+                estado += f"   ·   en el papel se leyó «{it['leido']}»"
+            if it.get("hoja"):
+                estado += f"\nHoja escaneada: {it['hoja']}"
+            ctk.CTkLabel(caja_t, text=estado, font=(FUENTE, 12), anchor="w", justify="left",
+                         wraplength=470).grid(row=1, column=0, sticky="w", padx=12)
+            fila_t = 2
+            if it["problema"]:
+                ctk.CTkLabel(caja_t, text="⚠ " + it["problema"], font=(FUENTE, 12), text_color=ROJO, anchor="w",
+                             justify="left", wraplength=470).grid(row=fila_t, column=0, sticky="w", padx=12)
+                fila_t += 1
+            h = hecha(it)
+            if h:
+                ya = ("mandado a Otros" if h.get("otro") else
+                      f"número {h['numero']}" if es_numero and h.get("numero") else
+                      f"factura {h['factura']}" if h.get("factura") else "")
+                if ya:
+                    ctk.CTkLabel(caja_t, text=f"✔ Ya corregido a mano: {ya} ({h.get('cuando', '')})",
+                                 font=(FUENTE, 11), text_color=VERDE, anchor="w").grid(
+                        row=fila_t, column=0, sticky="w", padx=12)
+            pregunta = ("Número correcto:" if es_numero else
+                        "Corrige la factura:" if it["que"] == "nota" else "Va con la factura:")
+            ctk.CTkLabel(caja_t, text=pregunta, font=(FUENTE, 12), anchor="w").grid(
+                row=0, column=1, sticky="w", padx=6, pady=(8, 0))
             opciones = [SIN_CAMBIOS]
-            if not es_factura:
-                if it.get("sugerida"):
-                    opciones.append(it["sugerida"])
-                opciones.append(NINGUNA)
-            combo = ctk.CTkComboBox(caja, values=opciones, width=220)
-            combo.set(SIN_CAMBIOS)
+            if not es_numero:
+                opciones += [n for n in dict.fromkeys([it.get("sugerida") or "", *it.get("sugeridas", [])])
+                             if n and n != it["actual"]]
+            if not it.get("en_otros"):
+                opciones.append(A_OTROS)
+            if h:
+                opciones.append(DESHACER)
+            combo = ctk.CTkComboBox(caja_t, values=opciones, width=300)
+            combo.set(elecciones.get(it["_id"]) or SIN_CAMBIOS)
             combo.grid(row=1, column=1, padx=6, sticky="w")
-            ctk.CTkButton(caja, text="Ver", width=60, fg_color="white", text_color="#333", border_width=1,
+            ctk.CTkLabel(caja_t, text="(elegí de la lista o escribí el número)", font=(FUENTE, 10),
+                         text_color=GRIS).grid(row=2, column=1, sticky="w", padx=8)
+            ctk.CTkButton(caja_t, text="Ver", width=60, fg_color="white", text_color="#333", border_width=1,
                           border_color="#cfd8dc", hover_color=GRIS_CLARO,
-                          command=lambda r=it.get("pdf"): r and _abrir(destino / r)).grid(
+                          command=lambda r=it.get("pdf"): _abrir(destino / r) if r else messagebox.showinfo(
+                              TITULO, "Esta hoja no tiene PDF propio todavía.", parent=v)).grid(
                 row=1, column=2, padx=(4, 12), pady=(0, 10))
-            campos.append((it, combo))
+            dibujados.append((it, combo))
+
+        def entender(it: dict, valor: str):
+            """(cambio, quitar, texto para el resumen, aviso, error) de lo que eligió o escribió la persona."""
+            d = it["descripcion"]
+            if valor == A_OTROS:
+                return {"otro": True}, (), f"{d}: va a Otros (no va con ninguna factura).", "", ""
+            if valor == DESHACER:
+                quitar = ("otro", "numero") if it["tipo"] == "numero" else ("otro", "factura")
+                return {}, quitar, f"{d}: se deshace la corrección (vuelve a lo que leyó el programa).", "", ""
+            if it["tipo"] == "numero":
+                r = correcciones.resolver(valor, {}, pvs)
+                if r.error:
+                    return None, (), "", "", r.error
+                n = r.numero
+                if n == it["actual"]:
+                    return None, (), "", "", ""
+                aviso = ""
+                if n in conocidas:
+                    aviso = (f"Ya hay una factura {n} (tanda «{conocidas[n]}»). Si es la misma, se junta como "
+                             "una factura escaneada dos veces; si no, revisá el número.")
+                if it.get("qr"):
+                    aviso = (aviso + " " if aviso else "") + (
+                        f"El número {it['actual']} salió del código QR: cambialo solo si en el papel dice otro.")
+                return {"numero": n}, (), f"{d}: el número correcto es {n}.", aviso, ""
+            r = correcciones.resolver(valor, conocidas, pvs)
+            if r.error:
+                return None, (), "", "", r.error
+            if r.numero == it["actual"] and not it.get("en_otros"):
+                return None, (), "", "", ""
+            aviso = r.aviso
+            if (not aviso and it["que"] == "documento" and conocidas.get(r.numero)
+                    and conocidas[r.numero] != nombre):
+                aviso = (f"La factura {r.numero} está en otra tanda («{conocidas[r.numero]}»): el documento se "
+                         "agrega al final del PDF de esa factura.")
+            que = "corrige la factura" if it["que"] == "nota" else "va con la factura"
+            return {"factura": r.numero}, (), f"{d}: {que} {r.numero}.", aviso, ""
 
         def guardar():
-            nuevas, sin_factura = {}, []
-            conocidas = {f.get("numero") for _, f in self._todas_las_facturas()}
-            for it, combo in campos:
-                valor = combo.get().strip()
+            cosechar()
+            cambios, textos, avisos, errores = [], [], [], []
+            for it in items:
+                valor = (elecciones.get(it["_id"]) or "").strip()
                 if valor in ("", SIN_CAMBIOS):
                     continue
-                if valor == NINGUNA:
-                    corr = {"otro": True}
-                else:
-                    n = correcciones.numero(valor, self.cfg.puntos_de_venta)
-                    if n is None:
-                        messagebox.showwarning(TITULO, f"«{valor}» no parece un número de factura.", parent=v)
-                        return
-                    corr = {"numero": n} if it["tipo"] == "factura" else {"factura": n}
-                    if it["tipo"] != "factura" and n not in conocidas:
-                        sin_factura.append(n)
+                cambio, quitar, texto, aviso, error = entender(it, valor)
+                if error:
+                    errores.append(f"• {it['descripcion']}: {error}")
+                elif cambio is not None:
+                    cambios.append((it, cambio, quitar))
+                    textos.append("• " + texto)
+                    if aviso:
+                        avisos.append(f"• {it['descripcion']}: {aviso}")
+            if errores:
+                messagebox.showwarning(TITULO, "No se guardó nada. Corregí esto primero:\n\n" + "\n".join(errores),
+                                       parent=v)
+                return
+            if not cambios:
+                messagebox.showinfo(TITULO, "No cambiaste nada (todo quedó en «sin cambios» o con el mismo número).",
+                                    parent=v)
+                return
+            resumen = "Se van a hacer estos cambios:\n\n" + "\n".join(textos)
+            if avisos:
+                resumen += "\n\nPrestá atención:\n" + "\n".join(avisos)
+            resumen += "\n\n¿Guardar y rehacer la tanda?"
+            if not messagebox.askyesno(TITULO, resumen, parent=v):
+                return
+            nuevas: dict[str, dict] = {}
+            for it, cambio, quitar in cambios:
                 for k in it["claves"]:
-                    nuevas[k] = corr
-            if not nuevas:
-                v.destroy()
-                return
-            if sin_factura and not messagebox.askyesno(TITULO, (
-                    f"La factura {', '.join(sorted(set(sin_factura)))} no está en ninguna tanda procesada. "
-                    "El documento va a seguir en Otros hasta que se escanee. ¿Guardar igual?"), parent=v):
-                return
+                    nuevas[k] = correcciones.combinar(nuevas.get(k, previas.get(k)), cambio, quitar)
             correcciones.guardar(self.salida, nuevas)
             v.destroy()
-            self._registro(f"Corrección a mano en «{nombre}»: {len(nuevas)} hoja(s).")
+            self._registro(f"Corrección a mano en «{nombre}»: " + "; ".join(t.lstrip("• ") for t in textos))
             t = self.tandas.get(nombre)
             if t and t.estado != "procesando":
                 t.estado = "pendiente"
@@ -980,12 +1117,23 @@ class App(*Base):
             self._dibujar_tandas()
             self._arrancar()
 
+        ultimo = [None]
+
+        def vigilar() -> None:  # tipeado, pegado con el mouse o borrado: la lista sigue a lo escrito
+            if not v.winfo_exists():
+                return
+            if caja.get() != ultimo[0]:
+                ultimo[0] = caja.get()
+                dibujar()
+            v.after(300, vigilar)
+
         pie = ctk.CTkFrame(v, fg_color="transparent")
         pie.pack(fill="x", padx=18, pady=12)
         ctk.CTkButton(pie, text="Guardar y rehacer la tanda", fg_color=VERDE, hover_color=VERDE_OSC,
                       command=guardar).pack(side="right")
         ctk.CTkButton(pie, text="Cancelar", fg_color="white", text_color="#333", border_width=1,
                       border_color="#cfd8dc", hover_color=GRIS_CLARO, command=v.destroy).pack(side="right", padx=8)
+        vigilar()
 
     # ================= buscador general =================
     def _armar_busqueda(self) -> None:

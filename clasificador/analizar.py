@@ -70,9 +70,9 @@ def _aplicar_extra(p: Pagina, texto: str, tipo: TipoDocumento | None, cfg: Confi
         p.factura_ref = datos["factura_ref"]
         p.ref_crudo = datos.get("factura_ref_crudo")
         d = re.sub(r"\D", "", p.ref_crudo or "")
-        if len(d) == 12 and d.startswith("00012"):
+        if len(d) == 12 and d.startswith("000") and int(d[:5]) in cfg.puntos_de_venta:
             # "FAC A000120002045": el sistema imprime el número cortado (falta el último dígito de 20451).
-            p.factura_ref, p.ref_cortada = None, f"0012-{d[5:]}"
+            p.factura_ref, p.ref_cortada = None, f"{int(d[:5]):04d}-{d[5:]}"
 
 
 def _cuit_cliente(texto: str, cfg: Config) -> str | None:

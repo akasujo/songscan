@@ -169,7 +169,9 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
     for p in paginas:
         if actual is not None and tanda(actual.copias[-1]) != tanda(p):
             actual = None  # el contexto no cruza de una tanda de escaneo a otra
-        if p.es_factura:
+        if p.otro:  # también una factura que una persona marcó como «no va con ninguna» (correcciones)
+            res.otros.append(Documento([p]))
+        elif p.es_factura:
             if p.numero:
                 g = grupos.get(p.numero)
                 if g is None:
@@ -182,8 +184,6 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
                 g.problemas.append("No se pudo leer el número de la factura (ni por QR ni por OCR).")
                 res.grupos.append(g)
             actual = g
-        elif p.otro:
-            res.otros.append(Documento([p]))
         else:
             pendientes.append((p, actual))
 
@@ -219,9 +219,20 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
         regla = (tipo.regla_vinculo("orden_escaneo") if tipo else {}) or {}
         nombre = p.tipo_nombre
         a_mano = any(q.a_mano for q in doc.paginas)
+        cambio_pv = None
+        if p.es_nota and ref and ref not in grupos and not a_mano:
+            # La nota dice 0012-00000204 pero la factura es la MiPyME 0013-00000204 (o al revés): mismo
+            # número en otro punto de venta. Solo si hay una sola factura así; queda anotado.
+            otras = [n for n, g in grupos.items() if n[-8:] == ref[-8:] and n != ref and not g.es_nota]
+            if len(otras) == 1:
+                cambio_pv, ref = ref, otras[0]
         if ref and ref in grupos:
             doc.metodo_vinculo = "a_mano" if a_mano else "numero"
             grupos[ref].documentos.append(doc)
+            if cambio_pv:
+                grupos[ref].observaciones.append(
+                    f"{nombre} {p.numero or ''}: indica la factura {cambio_pv}; se asoció a {ref}, que tiene el "
+                    "mismo número en otro punto de venta.")
             if a_mano:
                 leido = next((q.ref_crudo for q in doc.paginas if q.ref_crudo), None)
                 grupos[ref].observaciones.append(

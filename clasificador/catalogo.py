@@ -158,7 +158,8 @@ def normalizar_comprobante(crudo: str, puntos_de_venta: list[int]) -> Optional[s
 
     El número son siempre los últimos 8 dígitos. El punto de venta es lo que queda
     antes; como el OCR suele equivocarse en esos dígitos, si no es un punto de venta
-    conocido se usa el conocido que aparezca dentro de él, o el único configurado.
+    conocido se usa el conocido que aparezca dentro de él o, si no, el principal (el
+    primero de la lista: 12). El 13 (facturas MiPyME) solo se usa si está escrito.
     """
     t = crudo.translate(_CORRECCION_DIGITOS)
     partes = [re.sub(r"\D", "", p) for p in re.split(r"[-–]", t)]
@@ -180,7 +181,7 @@ def normalizar_comprobante(crudo: str, puntos_de_venta: list[int]) -> Optional[s
         dentro = [p for p in puntos_de_venta if str(p) in (pv_txt or "")]
         if dentro:
             pv = dentro[0]
-        elif len(puntos_de_venta) == 1:
+        elif puntos_de_venta:
             pv = puntos_de_venta[0]
         elif pv is None:
             return None
