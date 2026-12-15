@@ -75,6 +75,18 @@ Leerlo junto con `CLAUDE.md`, `docs/especificacion_clasificador.md` y `COMO_USAR
   punto de venta 0013. Sin identificar: factura C.A.L.S., una hoja de Centrapal, una de Grupo L, un mail
   impreso y una hoja de oc37600.
 
+- Sesión local del 14/12 (versiones 1.0.0 → 1.2.0): número de versión visible y regla de subirlo en cada
+  cambio. El usuario quiere **hacer todo desde la app y sin IA**: se sumó «🧠 Enseñar documentos»
+  (asistente, muestras y nombres de clientes en la ventana). Se procesaron los 238 PDF del Drive de
+  Song desde la unidad sincronizada (G:\, copia en `tests/muestras/drive`): 860 hojas, 843
+  identificadas; 454 comprobantes, 19 a revisar. Sin identificar: 12 hojas de facturas de otro emisor
+  (CUIT 30-70325047-1, ¿C.A.L.S.? — confirmar con el usuario qué son), una hoja ilegible de Centrapal,
+  una factura cortada en oc37600 y una planilla de Excel impresa que el OCR casi no lee. Nombres de
+  cliente: votación por CUIT (antes cada factura tenía lo suyo, la mayoría "CUIT …"). Quedan 9 CUIT
+  sin razón social legible (INC, Masok, RSC…): el usuario los puede escribir en la ventana. Los CSV
+  esperados de las muestras nuevas los armó Claude con el resultado del programa: falta que el
+  usuario los confirme.
+
 ## Datos de contexto
 
 - Emisor: Industrias Alimenticias Song S.A., CUIT 30-65558762-0, punto de venta 12.

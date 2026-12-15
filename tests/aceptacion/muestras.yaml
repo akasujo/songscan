@@ -3,6 +3,42 @@
 cencosud:
   carpeta: Reclamo cencosud DIC 26
   esperado: cencosud_esperado.csv
+central_de_restaurantes:
+  carpeta: central_de_restaurantes
+  esperado: central_de_restaurantes_esperado.csv
+centrapal:
+  carpeta: centrapal
+  esperado: centrapal_esperado.csv
+corporacion:
+  carpeta: corporacion
+  esperado: corporacion_esperado.csv
+distribuidora_canon:
+  carpeta: distribuidora_canon
+  esperado: distribuidora_canon_esperado.csv
+gate_gourmet:
+  carpeta: gate_gourmet
+  esperado: gate_gourmet_esperado.csv
+grupo_l:
+  carpeta: grupo_l
+  esperado: grupo_l_esperado.csv
 grupol:
   carpeta: Reclamo grupo L 28_11
   esperado: grupol_esperado.csv
+inc:
+  carpeta: inc
+  esperado: inc_esperado.csv
+masok:
+  carpeta: masok
+  esperado: masok_esperado.csv
+omint:
+  carpeta: omint
+  esperado: omint_esperado.csv
+otro_emisor:
+  carpeta: otro_emisor
+  esperado: otro_emisor_esperado.csv
+rsc:
+  carpeta: rsc
+  esperado: rsc_esperado.csv
+south:
+  carpeta: south
+  esperado: south_esperado.csv

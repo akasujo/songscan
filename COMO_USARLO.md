@@ -122,6 +122,14 @@ cambió, en una consola escribir `procesar.bat --forzar`.
   `probar_muestras.bat`) controla que todas sigan dando lo mismo.
 - Nada de esto usa IA ni internet: lee los escaneos con el mismo lector de texto del programa.
 
+## Nombre de los clientes
+
+El nombre sale de Tango (si se cargó el Excel) o de lo que se lee en las facturas: el programa junta
+lo leído en todas las facturas de un mismo CUIT y usa el nombre que más se repite, así todas quedan
+iguales. Si un cliente figura como «CUIT 30-…» o con el nombre mal leído: **🧠 Enseñar documentos →
+Nombres de clientes**, escribirlo y **Guardar nombres**. Lo escrito a mano manda, y las tandas de ese
+cliente se rehacen solas.
+
 Más detalle en [docs/agregar_cliente.md](docs/agregar_cliente.md).
 
 ## Cambiar el ícono

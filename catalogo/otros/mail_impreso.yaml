@@ -1,0 +1,11 @@
+# Mail impreso (pedido del cliente, aviso, etc.) que se escaneó junto con las facturas.
+# No forma parte de una operación: va a "Otros documentos" del LEEME, sin mandar nada a revisar.
+id: mail_impreso
+nombre: Mail impreso
+otro: true
+
+identificar:
+  # El encabezado que imprime Outlook: "De:", "Enviado el:", "Para:", "CC:", "Asunto:".
+  requiere: ["asunto:"]
+  alguna: ["enviado el", "enviado:", "para:", "cc:"]
+  minimo: 2

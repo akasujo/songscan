@@ -70,9 +70,18 @@ invalidar la caché.
   Índice y app ordenados por día y luego cliente. Si se cambia la forma de las carpetas, subir
   `VERSION_SALIDA` en `clasificador/procesar.py` (las tandas ya procesadas se rehacen solas).
 - App de escritorio: `clasificador/app.py` (customtkinter + tkinterdnd2), `abrir_clasificador.bat`.
-- Nombre del cliente (`clasificador/clientes.py`): config.yaml > Tango (por número de factura) >
-  CUIT aprendido (`<salida>/.clientes.json`) > razón social por OCR si es plausible > "CUIT xx-…".
-  Sin QR, el CUIT del cliente se lee del texto y solo se acepta si cumple el dígito verificador.
+- Nombre del cliente (`clasificador/clientes.py`): config.yaml > escrito a mano en la ventana (pestaña
+  «Nombres de clientes», `_a_mano`) > Tango (por número de factura) > CUIT aprendido de Tango >
+  razón social por OCR **votada** por CUIT > "CUIT xx-…". La votación junta una lectura por factura
+  (`_lecturas_ocr` en `<salida>/.clientes.json`, de todas las tandas), limpia la basura del final y
+  pesa menos las lecturas con números o minúsculas: así todas las facturas de un CUIT quedan con el
+  mismo nombre. El manifiesto guarda los nombres usados (`clientes`); si se aprende otro, la tanda se
+  rehace sola (`hay_que_rehacer`). Sin QR, el CUIT del cliente se lee del texto y solo se acepta si
+  cumple el dígito verificador.
+- Hojas con QR de ARCA de otro emisor: van a Otros con "Es una factura de otro emisor (CUIT …)".
+  El LEEME dice la hoja cuando el PDF tiene varias ("x.pdf, hoja 3").
+- Corrida de prueba con los 238 PDF del Drive (872 hojas, 14/12): 98 % identificadas. Muestras por
+  cliente en `tests/muestras/<cliente>/` (gate_gourmet y centrapal son copias recortadas, "hojas 1-12").
 - Diferencias (`agrupar.comparar_cantidades`): CANT. MERCADERIA de la factura contra el total del parte
   (`cifras_total`: unidades/kilos/bultos, sin columnas vacías; la factura cuenta unidades, kilos o bultos
   según el producto, así que hay diferencia solo si no coincide con ninguna) y del RECADV (`cantidad`).

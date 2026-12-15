@@ -80,6 +80,10 @@ def test_clasificar_documentos_cencosud(tipos):
     factura = "FACTURA\nComp Nro.: 00012-00035190\nIndustrias Alimenticias Song S.A."
     assert clasificar(factura, tipos).id == "comprobante_propio"
     assert clasificar("texto cualquiera sin nada conocido", tipos) is None
+    # Papeles que no son de una operación (texto inventado, con la forma de los reales).
+    mail = ("ventas\nDe: Juana Perez [juana@cliente.com.ar]\nEnviado el: viernes, 27 de noviembre de 2026 15:31\n"
+            "Para: ventas; Pedro\nCC: Luca\nAsunto: Solicitud de Vegetales Procesados 30/11")
+    assert clasificar(mail, tipos).id == "mail_impreso"
 
 
 # ------------------------------------------------------------------ agrupación
@@ -149,6 +153,24 @@ def test_agrupar_casos_de_la_muestra(tipos):
 def test_documento_sin_factura_previa_queda_sin_asignar(tipos):
     res = agrupar([_doc("1_0001.pdf", "cencosud_recadv", "0012-00099999")], tipos, PISTAS)
     assert not res.grupos and len(res.sin_asignar) == 1
+
+
+def test_factura_de_otro_emisor_dice_de_quien_es(tipos):
+    otra = _doc("1_0002.pdf", "desconocido")
+    otra.avisos = ["QR de ARCA de otro emisor (CUIT 30703250471)", "No se pudo identificar el tipo de documento"]
+    res = agrupar([_fac("1_0001.pdf", "0012-00000001"), otra], tipos, PISTAS)
+    assert len(res.sin_asignar) == 1
+    assert "otro emisor (CUIT 30-70325047-1)" in res.sin_asignar[0].problema
+
+
+def test_leeme_dice_la_hoja_de_un_pdf_con_varias(tipos, tmp_path):
+    from clasificador.reportar import escribir_leeme
+    hojas = [_doc("lote.pdf", "desconocido") for _ in range(3)]
+    for i, h in enumerate(hojas):
+        h.pagina = i
+    res = agrupar([_doc("solo.pdf", "desconocido")] + hojas, tipos, PISTAS)
+    texto = escribir_leeme(res, {}, tmp_path, "x").read_text(encoding="utf-8")
+    assert "- solo.pdf: " in texto and "- lote.pdf, hoja 3: " in texto
 
 
 def test_el_contexto_no_cruza_tandas(tipos):
@@ -469,6 +491,73 @@ def test_nota_de_credito_mayor_que_la_factura(tipos, tmp_path):
     g = res.grupos[0]
     assert g.diferencias == ["NC mayor que la factura"]
     assert any("0012-00009300, 0012-00009356 suman $ 1.100,00" in o for o in g.observaciones)
+
+
+def test_nombre_de_cliente_se_limpia_y_se_vota():
+    from clasificador.clientes import elegir_nombre, limpiar_nombre
+    assert limpiar_nombre("GATE GOURMET ARGENTINA o.") == "GATE GOURMET ARGENTINA"
+    assert limpiar_nombre("S0UTH MANAGEMENT S A AAA") == "SOUTH MANAGEMENT S A"
+    assert limpiar_nombre("CORPORACION AFILIADA DEL SUR S.A.") == "CORPORACION AFILIADA DEL SUR S.A."
+    assert limpiar_nombre("0MINT SOCIEDAD ANONIMA") == "OMINT SOCIEDAD ANONIMA"
+    assert limpiar_nombre("700") is None and limpiar_nombre("T") is None
+    lecturas = ["GATE GOURMET ARGENTINA"] * 3 + ["70OZUFGATE GOURMET ARGENTINA", "GATE GOURMET ARGENTIN"]
+    assert elegir_nombre(lecturas) == "GATE GOURMET ARGENTINA"
+    # Una lectura con números o minúsculas pierde contra una limpia, aunque haya una sola de cada una.
+    assert elegir_nombre(["EOU JUTN Eq", "EQUIS QUINCE S.A."]) == "EQUIS QUINCE S.A."
+
+
+def test_todas_las_facturas_de_un_cuit_quedan_con_el_mismo_nombre(tmp_path):
+    from types import SimpleNamespace
+    from clasificador.agrupar import Resultado
+    from clasificador.clientes import Directorio, completar_clientes
+    from clasificador.modelos import Grupo
+    cfg = SimpleNamespace(clientes={})
+
+    def lote(lecturas):
+        grupos = []
+        for i, leido in enumerate(lecturas, 1):
+            f = _fac(f"{i}.pdf", f"0012-0000{i:04d}", carpeta="")
+            f.cuit_receptor, f.cliente = "30570955388", leido
+            grupos.append(Grupo(numero=f.numero, copias=[f]))
+        return Resultado(grupos=grupos)
+
+    res = lote([None, "GATE GOURMET ARGENTINA", None, "6ATEGOURMET", "GATE GOURMET ARGENTINA y"])
+    completar_clientes(res, cfg, Directorio(tmp_path))
+    assert {g.copias[0].cliente for g in res.grupos} == {"GATE GOURMET ARGENTINA"}
+    # Otra tanda sin ninguna lectura: usa lo votado antes. Rehacer la primera no suma votos de más.
+    otra = lote([None, None])
+    completar_clientes(otra, cfg, Directorio(tmp_path))
+    assert {g.copias[0].cliente for g in otra.grupos} == {"GATE GOURMET ARGENTINA"}
+    d = Directorio(tmp_path)
+    assert len(d.lecturas["30570955388"]) == 3
+    # Lo escrito en la ventana manda sobre lo leído; vacío vuelve a lo leído.
+    d = Directorio(tmp_path)
+    d.poner_a_mano("30570955388", "Gate Gourmet Argentina S.R.L.")
+    d.guardar()
+    completar_clientes(otra, cfg, Directorio(tmp_path))
+    assert {g.copias[0].cliente for g in otra.grupos} == {"Gate Gourmet Argentina S.R.L."}
+    d = Directorio(tmp_path)
+    d.poner_a_mano("30570955388", "")
+    d.guardar()
+    completar_clientes(otra, cfg, Directorio(tmp_path))
+    assert {g.copias[0].cliente for g in otra.grupos} == {"GATE GOURMET ARGENTINA"}
+    # Lo cargado a mano en config.yaml manda.
+    cfg.clientes = {"30570955388": "Gate Gourmet"}
+    completar_clientes(otra, cfg, Directorio(tmp_path))
+    assert {g.copias[0].cliente for g in otra.grupos} == {"Gate Gourmet"}
+
+
+def test_la_tanda_se_rehace_cuando_se_aprende_el_nombre_de_un_cliente(tmp_path):
+    from clasificador.clientes import Directorio
+    from clasificador.procesar import hay_que_rehacer
+    man = {"hashes": [], "clientes": {"30682505970": ""}}
+    assert not hay_que_rehacer(man, tmp_path, "Escaneo 2026-12-02")
+    d = Directorio(tmp_path)
+    d.anotar_lectura("30682505970", "0012-00048326", "SERVICIOS ATLANTICO Sp")
+    d.guardar()
+    assert hay_que_rehacer(man, tmp_path, "Escaneo 2026-12-02")
+    man["clientes"] = {"30682505970": "SERVICIOS ATLANTICO"}
+    assert not hay_que_rehacer(man, tmp_path, "Escaneo 2026-12-02")
 
 
 def test_resumen_mensual_por_cliente(tmp_path):

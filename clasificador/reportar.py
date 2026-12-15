@@ -32,6 +32,27 @@ def _desc_doc(d: Documento) -> str:
     return f"{p.tipo_nombre}{' ' + n if n else ''}{hojas}"
 
 
+def _paginas_de(res: Resultado):
+    for g in res.grupos:
+        yield from g.copias
+        for d in g.documentos:
+            yield from d.paginas
+    for d in res.sin_asignar + res.otros:
+        yield from d.paginas
+
+
+def _hojas(d: Documento, res: Resultado, ruta: bool = False) -> str:
+    """«archivo.pdf» o, si el PDF tiene varias hojas, «archivo.pdf, hoja 3» (u «hojas 3 y 4»)."""
+    archivo = d.principal.archivo
+    nombre = archivo if ruta else PurePosixPath(archivo).name
+    if sum(1 for p in _paginas_de(res) if p.archivo == archivo) <= 1:
+        return nombre
+    hojas = sorted(p.pagina + 1 for p in d.paginas)
+    if len(hojas) == 1:
+        return f"{nombre}, hoja {hojas[0]}"
+    return f"{nombre}, hojas {', '.join(map(str, hojas[:-1]))} y {hojas[-1]}"
+
+
 def _sucursal(g: Grupo) -> str:
     for d in g.documentos:
         if d.principal.sucursal:
@@ -168,7 +189,7 @@ def escribir_leeme(res: Resultado, rutas: dict, salida: Path, lote: str) -> Path
     if res.sin_asignar:
         L += ["DOCUMENTOS QUE NO SE PUDIERON ASOCIAR", "=" * 40, ""]
         for d in res.sin_asignar:
-            L.append(f"- {PurePosixPath(d.principal.archivo).name}: {d.problema}")
+            L.append(f"- {_hojas(d, res)}: {d.problema}")
         L.append("")
     if res.otros:
         L += ["OTROS DOCUMENTOS (no forman parte de una operación)", "=" * 40, ""]
@@ -213,6 +234,6 @@ def escribir_log(paginas: list[Pagina], res: Resultado, rutas: dict, salida: Pat
         for d in g.documentos:
             L.append(f"    + {_desc_doc(d)} [vínculo: {d.metodo_vinculo}]" + (f" ⚠ {d.problema}" if d.problema else ""))
     for d in res.sin_asignar:
-        L.append(f"Sin asociar: {d.principal.archivo} ({d.problema})")
+        L.append(f"Sin asociar: {_hojas(d, res, ruta=True)} ({d.problema})")
     destino.write_text("\n".join(L), encoding="utf-8")
     return destino

@@ -75,6 +75,8 @@ def test_salida_y_pdf(corrida):
         rel = ruta.relative_to(destino).parts
         if g.tiene_problemas:
             assert rel[0] == "Otros"
+        elif g.sin_factura:  # nota de crédito o débito cuya factura no se escaneó todavía
+            assert rel[0] == "NC sin factura"
         else:
             assert len(rel) == 3 and rel[0] == (g.factura.fecha or "Sin fecha")
     fechas = [g.factura.fecha or "9999" for g in res.grupos]

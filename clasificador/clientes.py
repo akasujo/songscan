@@ -3,14 +3,18 @@
 El QR de ARCA trae el CUIT del cliente, pero no su nombre. El nombre se completa así, en orden:
 1. `clientes` de config.yaml (lo que se cargue a mano manda);
 2. la cuenta corriente de Tango (por número de factura), que además enseña el CUIT -> nombre;
-3. lo aprendido antes, guardado en <carpeta de resultados>/.clientes.json (queda solo en la PC);
-4. la razón social leída por OCR en la factura, solo si parece un nombre de verdad.
+3. lo aprendido antes de Tango, guardado en <carpeta de resultados>/.clientes.json (queda solo en la PC);
+4. la razón social leída por OCR, elegida por votación: se juntan las lecturas de todas las facturas de
+   ese CUIT (de esta tanda y de las anteriores, una por factura) y gana la que más se repite. Las
+   lecturas con números o minúsculas sueltas ("700ZUFGATE…", "E0U JUTN qmm") valen menos. Así todas
+   las facturas de un cliente quedan con el mismo nombre, aunque en la mayoría no se haya podido leer.
 Si no hay nombre, se muestra el CUIT.
 """
 from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from .agrupar import Resultado
@@ -27,8 +31,43 @@ def nombre_plausible(texto: str | None) -> str | None:
     return t if palabras and sum(map(len, palabras)) >= 5 else None
 
 
+def limpiar_nombre(texto: str | None) -> str | None:
+    """Saca la basura típica del OCR al final del nombre ("GATE GOURMET ARGENTINA o.", "S A AAA") y
+    corrige el cero dentro de una palabra ("S0UTH", "0MINT"). Devuelve None si no queda un nombre."""
+    t = " ".join((texto or "").split())
+    t = re.sub(r"(?<=[A-ZÁÉÍÓÚÑ])0|0(?=[A-ZÁÉÍÓÚÑ])", "O", t)
+    palabras = t.split()
+    while palabras and (re.search(r"[a-zñáéíóú]", palabras[-1]) or re.fullmatch(r"(\w)\1+\W*", palabras[-1])
+                        or not re.search(r"\w", palabras[-1])):
+        palabras.pop()
+    t = nombre_plausible(" ".join(palabras).rstrip(" .,;:-"))
+    if t and re.search(r"\b[A-Z]\.[A-Z]$", t):  # "S.A" -> "S.A." (el punto final es parte de la sigla)
+        t += "."
+    return t
+
+
+def _peso(nombre: str) -> float:
+    """Una lectura con números o minúsculas probablemente está mal leída: vale un cuarto."""
+    return 0.25 if re.search(r"\d|[a-zñ]", nombre) else 1.0
+
+
+def elegir_nombre(lecturas: list[str]) -> str | None:
+    """La lectura que más se repite (pesada); a igualdad, la más completa."""
+    votos: Counter = Counter()
+    for n in lecturas:
+        votos[n] += _peso(n)
+    if not votos:
+        return None
+    return max(votos, key=lambda n: (votos[n], len(re.sub(r"[^A-Za-zÁÉÍÓÚÑáéíóúñ]", "", n)), n))
+
+
+_LECTURAS = "_lecturas_ocr"  # en el mismo archivo: CUIT -> {número de factura: nombre leído}
+_A_MANO = "_a_mano"           # CUIT -> nombre escrito por una persona en la ventana (manda sobre lo demás)
+
+
 class Directorio:
-    """CUIT -> nombre, aprendido de Tango. Se guarda en la carpeta de resultados (no en el repositorio)."""
+    """CUIT -> nombre, aprendido de Tango, y las razones sociales leídas por OCR de cada factura.
+    Se guarda en la carpeta de resultados (no en el repositorio)."""
 
     def __init__(self, carpeta: Path):
         self.ruta = Path(carpeta) / ARCHIVO
@@ -36,10 +75,23 @@ class Directorio:
             self.datos: dict[str, str] = json.loads(self.ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.datos = {}
+        self.lecturas: dict[str, dict[str, str]] = self.datos.pop(_LECTURAS, None) or {}
+        self.a_mano: dict[str, str] = self.datos.pop(_A_MANO, None) or {}
         self.cambio = False
 
     def nombre(self, cuit: str | None) -> str | None:
-        return self.datos.get(cuit or "")
+        """Lo escrito a mano o, si no, lo aprendido de Tango."""
+        return self.a_mano.get(cuit or "") or self.datos.get(cuit or "")
+
+    def poner_a_mano(self, cuit: str, nombre: str) -> None:
+        """Nombre escrito en la ventana. Vacío: se borra y vuelve a usarse lo de Tango o lo leído."""
+        nombre = " ".join((nombre or "").split())
+        if nombre and self.a_mano.get(cuit) != nombre:
+            self.a_mano[cuit] = nombre
+            self.cambio = True
+        elif not nombre and cuit in self.a_mano:
+            del self.a_mano[cuit]
+            self.cambio = True
 
     def aprender(self, cuit: str | None, nombre: str | None) -> None:
         nombre = " ".join((nombre or "").split())
@@ -47,12 +99,30 @@ class Directorio:
             self.datos[cuit] = nombre
             self.cambio = True
 
+    def anotar_lectura(self, cuit: str | None, factura: str, nombre: str | None) -> None:
+        """Una lectura por factura: rehacer una tanda no suma votos de más."""
+        nombre = limpiar_nombre(nombre)
+        if cuit and factura and nombre and self.lecturas.get(cuit, {}).get(factura) != nombre:
+            self.lecturas.setdefault(cuit, {})[factura] = nombre
+            self.cambio = True
+
+    def nombre_leido(self, cuit: str | None) -> str | None:
+        return elegir_nombre(list(self.lecturas.get(cuit or "", {}).values()))
+
     def guardar(self) -> None:
         if self.cambio:
             self.ruta.parent.mkdir(parents=True, exist_ok=True)
-            self.ruta.write_text(json.dumps(self.datos, ensure_ascii=False, indent=1, sort_keys=True),
+            datos = dict(self.datos, **({_LECTURAS: self.lecturas} if self.lecturas else {}),
+                         **({_A_MANO: self.a_mano} if self.a_mano else {}))
+            self.ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=1, sort_keys=True),
                                  encoding="utf-8")
             self.cambio = False
+
+
+def nombres_aprendidos(directorio: Directorio, cuits) -> dict[str, str]:
+    """El nombre aprendido (de Tango o votado) de cada CUIT. Se guarda en el manifiesto de la tanda: si
+    después se aprende otro (p. ej. se leyó bien en una tanda posterior), la tanda se rehace sola."""
+    return {c: directorio.nombre(c) or directorio.nombre_leido(c) or "" for c in sorted(set(cuits) - {None, ""})}
 
 
 def completar_clientes(res: Resultado, cfg: Config, directorio: Directorio, tango: dict | None = None) -> None:
@@ -64,12 +134,21 @@ def completar_clientes(res: Resultado, cfg: Config, directorio: Directorio, tang
         t = tango.get(g.numero)
         if t and t.razon_social and cuit:
             directorio.aprender(cuit, t.razon_social)
-    # 2. Nombre de cada factura.
+    # 2. Juntar las razones sociales leídas por OCR (una por factura), para votar por CUIT.
+    ocr_de: dict[str, str | None] = {}
+    for g in res.grupos:
+        cuit = next((p.cuit_receptor for p in g.copias if p.cuit_receptor), None)
+        leidas = [n for n in (limpiar_nombre(p.cliente) for p in g.copias) if n]
+        ocr_de[g.numero] = elegir_nombre(leidas)
+        if cuit:
+            directorio.anotar_lectura(cuit, g.numero, ocr_de[g.numero])
+    # 3. Nombre de cada factura.
     for g in res.grupos:
         cuit = next((p.cuit_receptor for p in g.copias if p.cuit_receptor), None)
         t = tango.get(g.numero)
-        ocr = next((nombre_plausible(p.cliente) for p in g.copias if nombre_plausible(p.cliente)), None)
-        nombre = ((cfg.clientes.get(cuit) if cuit else None) or (t.razon_social if t else None)
+        ocr = directorio.nombre_leido(cuit) if cuit else ocr_de.get(g.numero)
+        nombre = ((cfg.clientes.get(cuit) if cuit else None) or directorio.a_mano.get(cuit or "")
+                  or (t.razon_social if t else None)
                   or directorio.nombre(cuit) or ocr or (f"CUIT {formatear_cuit(cuit)}" if cuit else None))
         for p in g.copias:
             p.cliente = nombre

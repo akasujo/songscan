@@ -1,0 +1,8 @@
+archivo;tipo;copia;factura;nota
+RSC.pdf;factura;ORIGINAL;0012-00030290;PROBLEMA
+RSC.pdf#2;remito_propio;;0012-00030290;PROBLEMA
+RSC.pdf#3;factura;ORIGINAL;0012-00031478;OK
+RSC.pdf#4;factura;ORIGINAL;0012-00026079;OK
+RSC.pdf#5;nota_credito;;0012-00026079;OK
+RSC.pdf#6;factura;ORIGINAL;0012-00025493;OK
+RSC.pdf#7;nota_credito;;0012-00025493;OK

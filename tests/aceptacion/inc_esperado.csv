@@ -1,0 +1,8 @@
+archivo;tipo;copia;factura;nota
+INC CD.pdf;factura;ORIGINAL;0012-00049529;OK
+INC CD.pdf#2;inc_informe_recepcion;;0012-00049529;OK
+INC CD.pdf#3;inc_informe_recepcion;;0012-00049529;OK
+INC CD.pdf#4;inc_informe_recepcion;;0012-00049529;OK
+INC CD.pdf#5;remito_talonario;;0012-00049529;OK
+INC Vte Lopez.pdf;factura;ORIGINAL;0012-00049479;OK
+INC Vte Lopez.pdf#2;inc_nota_recepcion;;0012-00049479;OK

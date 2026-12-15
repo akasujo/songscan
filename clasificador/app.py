@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -1375,6 +1376,7 @@ class App(*Base):
                               segmented_button_selected_hover_color=VERDE_OSC, height=300)
         tabs.pack(fill="x", padx=14, pady=(8, 6))
         t1, t2 = tabs.add("Sumar un documento de un cliente"), tabs.add("Muestras")
+        self._armar_nombres_clientes(tabs.add("Nombres de clientes"), v)
 
         def fila_carpeta(padre, titulo: str) -> ctk.StringVar:
             ctk.CTkLabel(padre, text=titulo, font=(FUENTE, 12, "bold"), anchor="w").pack(fill="x", padx=12,
@@ -1529,6 +1531,66 @@ class App(*Base):
             v.destroy()
         v.protocol("WM_DELETE_WINDOW", cerrar)
         revisar()
+
+    def _clientes_de_las_tandas(self) -> dict[str, tuple[str, int]]:
+        """CUIT -> (nombre que figura en la mayoría de sus facturas, cuántas facturas), de todas las tandas."""
+        nombres: dict[str, Counter] = {}
+        for indice in self.salida.glob("*/indice.csv"):
+            for f in _leer_indice(indice.parent):
+                cuit = f.get("cuit_receptor", "")
+                if cuit:
+                    nombres.setdefault(cuit, Counter())[f.get("cliente", "")] += 1
+        return {c: (n.most_common(1)[0][0], sum(n.values())) for c, n in nombres.items()}
+
+    def _armar_nombres_clientes(self, t, v) -> None:
+        """Pestaña para escribir a mano el nombre de un cliente (sobre todo los que en la factura no se
+        leen y figuran como «CUIT …»). Se guarda en la carpeta de resultados (no en el programa)."""
+        from .clientes import Directorio
+        from .cuit import formatear_cuit
+        ctk.CTkLabel(t, justify="left", anchor="w", wraplength=780, font=(FUENTE, 12), text_color="#333", text=(
+            "El nombre del cliente sale de Tango o de lo que se lee en sus facturas. Si figura como «CUIT …» "
+            "o está mal, escribilo acá: lo escrito a mano manda, y las tandas de ese cliente se rehacen solas. "
+            "Para volver a lo leído, dejá el casillero vacío.")).pack(fill="x", padx=12, pady=(4, 4))
+        lista = ctk.CTkScrollableFrame(t, fg_color="white", height=150)
+        lista.pack(fill="both", expand=True, padx=12)
+        lista.grid_columnconfigure(2, weight=1)
+        a_mano = Directorio(self.salida).a_mano
+        casilleros: dict[str, tuple[ctk.CTkEntry, str]] = {}
+        datos = sorted(self._clientes_de_las_tandas().items(), key=lambda x: (not x[1][0].startswith("CUIT"), -x[1][1]))
+        if not datos:
+            ctk.CTkLabel(lista, text="Todavía no hay facturas procesadas.", text_color=GRIS).grid(row=0, column=0)
+        for i, (cuit, (actual, cuantas)) in enumerate(datos):
+            ctk.CTkLabel(lista, text=formatear_cuit(cuit), font=("Consolas", 12), width=120, anchor="w").grid(
+                row=i, column=0, sticky="w", padx=(4, 8), pady=2)
+            ctk.CTkLabel(lista, text=f"{cuantas} fact.", text_color=GRIS, width=60, anchor="e").grid(
+                row=i, column=1, padx=(0, 8))
+            inicial = a_mano.get(cuit) or ("" if actual.startswith("CUIT") else actual)
+            e = ctk.CTkEntry(lista, placeholder_text="escribí el nombre del cliente")
+            if inicial:
+                e.insert(0, inicial)
+            e.grid(row=i, column=2, sticky="ew", padx=(0, 4), pady=2)
+            casilleros[cuit] = (e, inicial)
+
+        def guardar() -> None:
+            d = Directorio(self.salida)
+            cambios = 0
+            for cuit, (e, inicial) in casilleros.items():
+                nuevo = e.get().strip()
+                if nuevo != inicial:
+                    d.poner_a_mano(cuit, nuevo)
+                    casilleros[cuit] = (e, nuevo)
+                    cambios += 1
+            d.guardar()
+            if cambios:
+                self._revisar_tandas()
+                messagebox.showinfo(TITULO, f"Se guardaron {cambios} nombre(s). Las tandas de esos clientes se "
+                                            "rehacen solas (o con «Procesar ahora», si el procesamiento automático "
+                                            "está apagado).", parent=v)
+            else:
+                messagebox.showinfo(TITULO, "No cambiaste ningún nombre.", parent=v)
+
+        ctk.CTkButton(t, text="Guardar nombres", width=160, fg_color=VERDE, hover_color=VERDE_OSC,
+                      font=(FUENTE, 12, "bold"), height=32, command=guardar).pack(anchor="e", padx=12, pady=(6, 4))
 
     @staticmethod
     def _acceso_inicio() -> Path:

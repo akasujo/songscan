@@ -12,7 +12,7 @@ from .agrupar import Resultado, agrupar, aviso_notas, ordenar_grupos
 from .modelos import TIPOS_NC
 from . import tango
 from .catalogo import cargar_catalogo, firma_de_tipo, firmas_catalogo
-from .clientes import Directorio, completar_clientes
+from .clientes import Directorio, completar_clientes, nombres_aprendidos
 from .config import Config
 from .escaneo import Cache, Entrada, analizar_entradas, listar
 from .exportar import exportar
@@ -103,7 +103,9 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
     if firma_tango:
         aviso(f"Cuenta corriente de Tango: {firma_tango.split('|')[0]} ({len(facturas_tango)} facturas)")
-    completar_clientes(res, cfg, Directorio(salida), facturas_tango)
+    directorio = Directorio(salida)
+    completar_clientes(res, cfg, directorio, facturas_tango)
+    nombres = nombres_aprendidos(directorio, (p.cuit_receptor for g in res.grupos for p in g.copias))
     _cruzar_con_tango(res)
     _ubicar_facturas_de_notas(res, salida, lote)
     agregados.unir_con_otras_tandas(res, salida, lote, entrada, _facturas_de_otras_tandas(salida, lote), aviso)
@@ -139,6 +141,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         "notas_sin_factura": sorted({_ref_nota(g) for g in res.grupos if g.sin_factura} - {None}),
         "agregados": {**{g.numero: g.agregado_a[0] for g in res.grupos if g.agregado_a}, **res.agregados_a_mano},
         "correcciones": correcciones.firma(datos_corr, hashes),
+        "clientes": nombres,
     })
     for e in entradas:
         registro[e.hash] = lote
@@ -201,12 +204,14 @@ def importe_de_texto(texto: str) -> float | None:
 
 def hay_que_rehacer(manifiesto: dict, salida: Path, lote: str) -> bool:
     """Algo fuera de esta tanda cambió lo que le corresponde: llegó la factura de una nota que estaba
-    en «NC sin factura», la tanda a cuyo PDF se agregaron hojas se rehízo y ya no las tiene, o una
-    persona corrigió a mano alguna de sus páginas."""
+    en «NC sin factura», la tanda a cuyo PDF se agregaron hojas se rehízo y ya no las tiene, una
+    persona corrigió a mano alguna de sus páginas, o se aprendió el nombre de alguno de sus clientes."""
+    usados = manifiesto.get("clientes")
     return (facturas_aparecidas(manifiesto, salida, lote)
             or not agregados.aportes_vigentes(manifiesto, salida, lote)
             or manifiesto.get("correcciones", "") != correcciones.firma(correcciones.leer(salida),
-                                                                        manifiesto.get("hashes") or []))
+                                                                        manifiesto.get("hashes") or [])
+            or (usados is not None and nombres_aprendidos(Directorio(salida), usados) != usados))
 
 
 def facturas_aparecidas(manifiesto: dict, salida: Path, lote: str) -> bool:
