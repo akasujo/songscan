@@ -27,8 +27,8 @@ invalidar la caché.
 ## Pruebas
 
 - `python -m pytest -m "not aceptacion"`: rápidas.
-- `python -m pytest`: incluye la aceptación sobre las muestras reales (≈3 min). Tiene que dar el
-  resultado del cuadro de la sección 6 de la especificación.
+- `python -m pytest`: incluye la aceptación sobre las 14 muestras reales (≈15 min en la PC del usuario).
+  Cencosud tiene que dar el resultado del cuadro de la sección 6 de la especificación.
 
 ## Versión del programa
 
