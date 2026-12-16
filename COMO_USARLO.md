@@ -13,6 +13,13 @@
    - instala las librerías y crea el acceso directo **"Clasificador de comprobantes"** en el escritorio.
 
    Tarda unos minutos y al final tiene que decir **"Todo listo."**.
+
+   **Si dice que no hay Python:** el instalador busca Python en todos lados y, si no está, lo baja
+   solo de python.org (para el usuario, sin permisos de administrador). Si igual falla (por ejemplo,
+   la PC no deja bajar programas), instalarlo a mano desde <https://www.python.org/downloads/>: en
+   la primera pantalla **tildar "Add python.exe to PATH"** y tocar *Install Now*. Después cerrar la
+   ventana negra y volver a hacer doble clic en `instalar.bat`. El Python que abre la Tienda de
+   Windows al escribir `python` no sirve: no es un Python instalado.
 3. Abrir **`config.yaml`** con el Bloc de notas y revisar las dos carpetas:
 
    ```yaml

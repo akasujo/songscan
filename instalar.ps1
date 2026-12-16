@@ -10,22 +10,70 @@ function Hay-Winget { [bool](Get-Command winget -ErrorAction SilentlyContinue) }
 
 # ---------------------------------------------------------------- 1. Python
 Paso "Python"
+$pythonUrl = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
+
+function Version-Ok($exe, $pre) {
+    # Devuelve $true si ese Python anda de verdad y es 3.10 o más nuevo (el de la Tienda de Windows
+    # sin instalar es un atajo que no anda: abre la Tienda).
+    try {
+        $v = & $exe @pre -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $v) { return $false }
+        $p = "$v".Trim().Split(".")
+        return ([int]$p[0] -eq 3 -and [int]$p[1] -ge 10)
+    } catch { return $false }
+}
+
+function Refrescar-Path {
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+                [Environment]::GetEnvironmentVariable("Path", "User")
+}
+
 function Buscar-Python {
-    try { $v = & py -3 --version 2>$null; if ($LASTEXITCODE -eq 0 -and $v) { return "py" } } catch {}
-    $c = Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe", "C:\Program Files\Python3*\python.exe" `
-        -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-    if ($c) { return $c.FullName }
+    Refrescar-Path
+    if (Version-Ok "py" @("-3")) { return @{ exe = "py"; pre = @("-3") } }
+    $candidatos = @()
+    foreach ($nombre in "python", "python3") {
+        Get-Command $nombre -All -ErrorAction SilentlyContinue | ForEach-Object { $candidatos += $_.Source }
+    }
+    # Instalaciones en el registro (python.org, de usuario o de toda la PC)
+    foreach ($clave in "HKCU:\Software\Python\PythonCore", "HKLM:\Software\Python\PythonCore",
+                       "HKLM:\Software\WOW6432Node\Python\PythonCore") {
+        Get-ChildItem $clave -ErrorAction SilentlyContinue | ForEach-Object {
+            $dir = (Get-ItemProperty "$($_.PSPath)\InstallPath" -ErrorAction SilentlyContinue).'(default)'
+            if ($dir) { $candidatos += (Join-Path $dir "python.exe") }
+        }
+    }
+    $candidatos += Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe",
+                                 "C:\Program Files\Python3*\python.exe", "C:\Python3*\python.exe" `
+                                 -ErrorAction SilentlyContinue | Sort-Object FullName -Descending |
+                                 ForEach-Object { $_.FullName }
+    foreach ($c in ($candidatos | Select-Object -Unique)) {
+        if ($c -and (Test-Path $c) -and (Version-Ok $c @())) { return @{ exe = $c; pre = @() } }
+    }
     return $null
 }
+
 $python = Buscar-Python
-if (-not $python) {
-    if (-not (Hay-Winget)) { Falla "No hay Python. Instalarlo desde https://www.python.org/downloads/ y volver a ejecutar." }
-    Write-Host "Instalando Python 3.12 (solo para este usuario, no pide permisos de administrador)..."
+if (-not $python -and (Hay-Winget)) {
+    Write-Host "Instalando Python 3.12 con winget (solo para este usuario, sin permisos de administrador)..."
     winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements
     $python = Buscar-Python
-    if (-not $python) { Falla "No se pudo instalar Python. Instalarlo desde https://www.python.org/downloads/" }
 }
-if ($python -eq "py") { & py -3 --version } else { & $python --version }
+if (-not $python) {
+    # Sin winget (o si falló): el instalador oficial de python.org, solo para este usuario.
+    Write-Host "Bajando Python 3.12 de python.org (unos 25 MB)..."
+    $inst = Join-Path $env:TEMP "python-3.12-instalador.exe"
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $pythonUrl -OutFile $inst -UseBasicParsing
+    } catch { Falla "No se pudo bajar Python ($pythonUrl). Revisar la conexión a internet, o instalarlo a mano desde https://www.python.org/downloads/ (tildar 'Add python.exe to PATH') y volver a ejecutar." }
+    Write-Host "Instalando Python (tarda uno o dos minutos)..."
+    Start-Process $inst -Wait -ArgumentList "/quiet", "InstallAllUsers=0", "PrependPath=1", "Include_launcher=1", "Include_test=0"
+    Remove-Item $inst -ErrorAction SilentlyContinue
+    $python = Buscar-Python
+    if (-not $python) { Falla "No se pudo instalar Python. Instalarlo a mano desde https://www.python.org/downloads/ (tildar 'Add python.exe to PATH') y volver a ejecutar instalar.bat." }
+}
+& $python.exe @($python.pre) --version
 
 # ---------------------------------------------------------------- 2. Tesseract (OCR)
 Paso "Tesseract (lector de texto)"
@@ -62,8 +110,12 @@ Write-Host "Idiomas: $((Get-ChildItem $tessdata -Filter *.traineddata).BaseName 
 # ---------------------------------------------------------------- 3. Programa
 Paso "Librerias del programa (puede tardar unos minutos)"
 $venvPy = Join-Path $raiz ".venv\Scripts\python.exe"
+if ((Test-Path $venvPy) -and -not (Version-Ok $venvPy @())) {
+    Write-Host "El entorno .venv anterior no anda (¿se desinstaló o movió Python?): se arma de nuevo."
+    Remove-Item (Join-Path $raiz ".venv") -Recurse -Force
+}
 if (-not (Test-Path $venvPy)) {
-    if ($python -eq "py") { & py -3 -m venv .venv } else { & $python -m venv .venv }
+    & $python.exe @($python.pre) -m venv .venv
     if (-not (Test-Path $venvPy)) { Falla "No se pudo crear el entorno de Python (.venv)." }
 }
 & $venvPy -m pip install --upgrade pip --quiet --disable-pip-version-check
