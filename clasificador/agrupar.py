@@ -212,7 +212,8 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
                 from .cuit import formatear_cuit
                 doc.problema = (f"Es una factura de otro emisor (CUIT {formatear_cuit(otro.group())}), no de la "
                                 "empresa. Si acompaña a alguna factura nuestra, asociarla a mano desde la ventana.")
-            doc.problema = doc.problema or "No se pudo identificar qué documento es."
+            fallo = next((a for a in p.avisos if a.startswith("No se pudo leer esta hoja")), None)
+            doc.problema = doc.problema or fallo or "No se pudo identificar qué documento es."
             res.sin_asignar.append(doc)
             continue
 

@@ -6,7 +6,8 @@ import json
 import multiprocessing as mp
 import os
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -124,9 +125,55 @@ class Cache:
         tmp.replace(self.ruta)
 
 
+def _hoja_fallida(args, motivo: str) -> Pagina:
+    """Hoja que no se pudo analizar: queda como desconocida (va a Otros con el motivo) y no se guarda
+    en la caché, así la próxima corrida la vuelve a intentar."""
+    ruta, pagina, rel, hash_, carpeta, _cfg = args
+    p = Pagina(archivo=rel, pagina=pagina, hash=hash_, carpeta=carpeta)
+    p.avisos.append(f"No se pudo leer esta hoja ({motivo}). Volver a escanearla o probar con «Rehacer».")
+    p.fallida = True  # no es un campo: no va a la caché
+    return p
+
+
 def _trabajo(args):
     ruta, pagina, rel, hash_, carpeta, cfg = args
-    return analizar_pagina(Path(ruta), pagina, rel, hash_, carpeta, cfg)
+    try:
+        return analizar_pagina(Path(ruta), pagina, rel, hash_, carpeta, cfg)
+    except Exception as e:  # una hoja rara no tiene que frenar toda la tanda
+        return _hoja_fallida(args, f"{type(e).__name__}: {e}"[:200])
+
+
+def _clave(t) -> tuple[str, int]:
+    return t[2], t[1]
+
+
+def _de_a_una(pendientes: list, guardar: Callable, aviso: Callable[[str], None]) -> None:
+    """Analiza las hojas de a una, cada una en un proceso aparte del programa: si el lector se cae con
+    una hoja, esa hoja va a Otros y se sigue con la próxima. Si se cae con todas (el problema no es la
+    hoja sino la PC), se sigue dentro del mismo programa, sin procesos aparte."""
+    seguidas = 0
+    ex = None
+    try:
+        for i, t in enumerate(pendientes):
+            if seguidas >= 3:
+                aviso("Los procesos aparte no andan en esta PC: se sigue sin ellos (más lento).")
+                for t2 in pendientes[i:]:
+                    guardar(_trabajo(t2))
+                return
+            if ex is None:
+                ex = ProcessPoolExecutor(1, mp_context=mp.get_context("spawn"))
+            try:
+                guardar(ex.submit(_trabajo, t).result())
+                seguidas = 0
+            except BrokenProcessPool:
+                aviso(f"El lector se cerró de golpe con {t[2]}, hoja {t[1] + 1}: va a Otros.")
+                guardar(_hoja_fallida(t, "el lector se cerró de golpe"))
+                ex.shutdown(wait=False, cancel_futures=True)
+                ex = None
+                seguidas += 1
+    finally:
+        if ex is not None:
+            ex.shutdown(wait=True)
 
 
 def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None = None,
@@ -147,20 +194,31 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
         aviso(f"Analizando {len(pendientes)} páginas ({len(resultados)} ya estaban analizadas)...")
         os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
-        def guardar(n: int, p: Pagina) -> None:
+        def guardar(p: Pagina) -> None:
             resultados[(p.archivo, p.pagina)] = p
-            if cache:
+            if cache and not getattr(p, "fallida", False):
                 cache.guardar(p)
             if progreso:
-                progreso(n, len(pendientes))
+                progreso(len(resultados) - ya_hechas, len(pendientes))
 
-        if cfg.procesos > 1 and len(pendientes) > 1:
-            with ProcessPoolExecutor(cfg.procesos, mp_context=mp.get_context("spawn")) as ex:
-                for n, p in enumerate(ex.map(_trabajo, pendientes), 1):
-                    guardar(n, p)
-        else:
-            for n, t in enumerate(pendientes, 1):
-                guardar(n, _trabajo(t))
-        if cache:
-            cache.escribir()
+        ya_hechas = len(resultados)
+        procesos = max(1, min(cfg.procesos, os.cpu_count() or 1))
+        try:
+            if procesos > 1 and len(pendientes) > 1:
+                try:
+                    with ProcessPoolExecutor(procesos, mp_context=mp.get_context("spawn")) as ex:
+                        for f in as_completed([ex.submit(_trabajo, t) for t in pendientes]):
+                            guardar(f.result())
+                except BrokenProcessPool:
+                    # Un proceso se cayó (memoria, antivirus, una hoja que rompe el lector...). Lo que ya
+                    # se leyó queda; lo que falta se hace de a una hoja para encontrar la culpable.
+                    faltan = [t for t in pendientes if _clave(t) not in resultados]
+                    aviso(f"Un lector se cerró de golpe; se siguen las {len(faltan)} hojas que faltan de a una.")
+                    _de_a_una(faltan, guardar, aviso)
+            else:
+                for t in pendientes:
+                    guardar(_trabajo(t))
+        finally:
+            if cache:
+                cache.escribir()  # lo ya leído no se pierde aunque algo falle
     return [resultados[(e.rel, i)] for e in entradas for i in range(e.paginas)]

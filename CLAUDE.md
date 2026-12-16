@@ -141,3 +141,9 @@ invalidar la caché.
   Las carpetas de Reclamos no son tandas (no tienen `indice.csv` arriba).
 - Tango (`clasificador/tango.py`): solo lectura del último `.xlsx` en `<salida>/Tango/`. Si cambia
   el Excel, las tandas se rehacen (firma en el manifiesto). Un importe distinto es observación, no Otros.
+- Análisis en paralelo a prueba de caídas (`escaneo.analizar_entradas`): si un proceso lector muere
+  (BrokenProcessPool: memoria, antivirus, una hoja que rompe el lector; pasó en la PC del usuario con 33 PDF),
+  lo leído se guarda en la caché y lo que falta sigue de a una hoja (`_de_a_una`); la hoja culpable va a
+  Otros con "No se pudo leer esta hoja" y no se cachea. Si se caen 3 seguidas, sigue sin procesos aparte.
+  Un error común en una hoja tampoco frena la tanda (`_trabajo`).
+
