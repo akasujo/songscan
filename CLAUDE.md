@@ -74,7 +74,7 @@ invalidar la caché.
   solo lo que figura en su manifiesto.
   Índice y app ordenados por día y luego cliente. Si se cambia la forma de las carpetas, subir
   `VERSION_SALIDA` en `clasificador/procesar.py` (las tandas ya procesadas se rehacen solas).
-- App de escritorio: `clasificador/app.py` (customtkinter + tkinterdnd2), `abrir_clasificador.bat`.
+- App de escritorio: `clasificador/app.py` (customtkinter + tkinterdnd2), `abrir_clasificador.bat`. El acceso directo arranca `clasificador/abrir.py`: si falla al abrir, muestra el error en un cartel y lo guarda en `error_al_abrir.txt`.
 - Búsqueda de la ventana: `clasificador/buscar.py` (sin tkinter, probado en `tests/test_buscar.py`).
   Lo importante para el usuario es encontrar por número de factura: corto, completo o como en Tango.
 - Nombre del cliente (`clasificador/clientes.py`): config.yaml > escrito a mano en la ventana (pestaña

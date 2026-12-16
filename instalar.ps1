@@ -196,7 +196,7 @@ if (-not (Test-Path $icono)) { $icono = Join-Path $raiz "clasificador\icono.ico"
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut(
     (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clasificador de comprobantes.lnk"))
 $s.TargetPath = Join-Path $raiz ".venv\Scripts\pythonw.exe"
-$s.Arguments = "-m clasificador.app"
+$s.Arguments = "-m clasificador.abrir"
 $s.WorkingDirectory = $raiz
 $s.Description = "Clasificador de comprobantes escaneados"
 $s.IconLocation = $icono
@@ -205,4 +205,4 @@ $s.Save()
 Write-Host ""
 Write-Host "Listo. Abrir 'Clasificador de comprobantes' desde el escritorio." -ForegroundColor Green
 # Se abre el programa para empezar a usarlo.
-Start-Process (Join-Path $raiz ".venv\Scripts\pythonw.exe") -ArgumentList "-m", "clasificador.app" -WorkingDirectory $raiz
+Start-Process (Join-Path $raiz ".venv\Scripts\pythonw.exe") -ArgumentList "-m", "clasificador.abrir" -WorkingDirectory $raiz
