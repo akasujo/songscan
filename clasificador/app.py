@@ -231,10 +231,10 @@ class App(*Base):
         self.title(f"{TITULO} — versión {__version__}")
         if icono().exists():  # customtkinter pone su ícono un rato después de abrir: se reemplaza luego
             self.after(300, lambda: self.iconbitmap(str(icono())))
-        self.geometry("1360x820")
-        self.minsize(1100, 640)
+        self._tamano_inicial()
         self._estilo_tabla()
         self._armar()
+        self.after(120, self._al_cambiar_tamano)
         if self.dnd:
             self.drop_target_register(DND_FILES)
             self.dnd_bind("<<Drop>>", self._soltar)
@@ -245,6 +245,61 @@ class App(*Base):
         self.after(150, self._revisar_mensajes)
 
     # ================= armado de la ventana =================
+    def _escala(self) -> float:
+        try:
+            return float(self._get_window_scaling()) or 1.0
+        except Exception:
+            return 1.0
+
+    def _tamano_inicial(self) -> None:
+        """La ventana se abre del tamaño que entra en el monitor (medido como lo ve el programa, con la
+        escala de Windows): si la pantalla es chica, maximizada."""
+        esc = self._escala()
+        ancho_pantalla = int(self.winfo_screenwidth() / esc)
+        alto_pantalla = int(self.winfo_screenheight() / esc)
+        ancho, alto = min(1360, ancho_pantalla - 20), min(820, alto_pantalla - 80)
+        self.minsize(min(900, ancho), min(560, alto))
+        self.geometry(f"{ancho}x{alto}+{max(0, (ancho_pantalla - ancho) // 2)}+{max(0, (alto_pantalla - alto - 40) // 2)}")
+        if ancho_pantalla < 1400 or alto_pantalla < 860:
+            self.after(50, self._maximizar)
+        self.bind("<Configure>", self._al_cambiar_tamano, add="+")
+
+    def _maximizar(self) -> None:
+        try:
+            self.state("zoomed")  # Windows
+        except Exception:
+            try:
+                self.attributes("-zoomed", True)  # Linux
+            except Exception:
+                pass
+
+    def _al_cambiar_tamano(self, evento=None) -> None:
+        if evento is not None and evento.widget is not self:
+            return
+        ancho = self.winfo_width() / self._escala()
+        nivel = 0 if ancho >= 1480 else 1 if ancho >= 1200 else 2
+        if hasattr(self, "lbl_detalle"):
+            self.lbl_detalle.configure(wraplength=max(400, int(ancho) - (300 if nivel == 2 else 380)))
+        if nivel == self._nivel_ancho or not hasattr(self, "_botones_tanda"):
+            return
+        self._nivel_ancho = nivel
+        self.lbl_titulo.configure(text="🧾  " + TITULO if nivel == 0 else "🧾  Clasificador" if nivel == 1 else "🧾",
+                                  font=(FUENTE, 20 if nivel == 0 else 18, "bold"))
+        if nivel == 2:
+            self.lbl_version.pack_forget()
+        elif not self.lbl_version.winfo_manager():
+            self.lbl_version.pack(side="left", pady=(8, 0), after=self.lbl_titulo)
+        for b, texto, medio, corto, ancho_b in self._adaptables:
+            if nivel == 0:
+                b.configure(text=texto, width=ancho_b)
+            elif nivel == 1:
+                b.configure(text=medio, width=min(ancho_b, 105))
+            else:
+                b.configure(text=medio, width=min(ancho_b, 92), font=(FUENTE, 12))
+        self.sw_auto.configure(text="Procesar automáticamente" if nivel == 0 else "Automático")
+        for b, texto, corto in self._botones_tanda:
+            b.configure(text=texto if nivel < 2 else corto, width=100 if nivel < 2 else 76)
+
     def _estilo_tabla(self) -> None:
         st = ttk.Style(self)
         st.theme_use("clam")
@@ -262,18 +317,22 @@ class App(*Base):
         cab = ctk.CTkFrame(self, fg_color=VERDE_OSC, corner_radius=0, height=64)
         cab.pack(fill="x")
         cab.pack_propagate(False)
-        ctk.CTkLabel(cab, text="🧾  " + TITULO, text_color="white",
-                     font=(FUENTE, 20, "bold")).pack(side="left", padx=(18, 6))
-        ctk.CTkLabel(cab, text=f"v{__version__}", text_color="#a5d6a7",
-                     font=(FUENTE, 11)).pack(side="left", pady=(8, 0))
-        ctk.CTkButton(cab, text="⚙  Carpetas", width=110, fg_color="transparent", border_width=1,
-                      border_color="#a5d6a7", hover_color=VERDE, command=self._configurar).pack(side="right", padx=14)
-        ctk.CTkButton(cab, text="📨  Reclamos", width=120, fg_color="transparent", border_width=1,
-                      border_color="#a5d6a7", hover_color=VERDE, command=self._reclamos).pack(side="right", padx=(0, 10))
-        ctk.CTkButton(cab, text="📊  Resumen mensual", width=150, fg_color="transparent", border_width=1,
-                      border_color="#a5d6a7", hover_color=VERDE, command=self._resumen_mensual).pack(side="right")
-        ctk.CTkButton(cab, text="🧠  Enseñar documentos", width=170, fg_color="transparent", border_width=1,
-                      border_color="#a5d6a7", hover_color=VERDE, command=self._ensenar).pack(side="right", padx=(0, 10))
+        self.lbl_titulo = ctk.CTkLabel(cab, text="🧾  " + TITULO, text_color="white", font=(FUENTE, 20, "bold"))
+        self.lbl_titulo.pack(side="left", padx=(18, 6))
+        self.lbl_version = ctk.CTkLabel(cab, text=f"v{__version__}", text_color="#a5d6a7", font=(FUENTE, 11))
+        self.lbl_version.pack(side="left", pady=(8, 0))
+        # (botón, texto completo, texto corto, ancho completo, ancho corto): en pantallas chicas se acortan.
+        self._adaptables: list[tuple] = []
+        self._nivel_ancho = None
+        for texto, corto, ancho, cmd, pad in (("⚙  Carpetas", "⚙", 110, self._configurar, 14),
+                                              ("📨  Reclamos", "📨", 120, self._reclamos, (0, 10)),
+                                              ("📊  Resumen mensual", "📊", 150, self._resumen_mensual, 0),
+                                              ("🧠  Enseñar documentos", "🧠", 170, self._ensenar, (0, 10))):
+            b = ctk.CTkButton(cab, text=texto, width=ancho, fg_color="transparent", border_width=1,
+                              border_color="#a5d6a7", hover_color=VERDE, command=cmd)
+            b.pack(side="right", padx=pad)
+            medio = texto.replace("Resumen mensual", "Resumen").replace("Enseñar documentos", "Enseñar")
+            self._adaptables.append((b, texto, medio, corto, ancho))
         self.sw_auto = ctk.CTkSwitch(cab, text="Procesar automáticamente", variable=self.auto,
                                      text_color="white", font=(FUENTE, 12), progress_color="#66bb6a",
                                      command=self._cambio_auto)
@@ -293,7 +352,7 @@ class App(*Base):
         cuerpo.grid_rowconfigure(0, weight=1)
 
         # --- columna izquierda: zona para soltar + tandas ---
-        izq = ctk.CTkFrame(cuerpo, fg_color="transparent", width=330)
+        izq = self.izq = ctk.CTkFrame(cuerpo, fg_color="transparent", width=330)
         izq.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
         izq.grid_propagate(False)
         izq.grid_rowconfigure(2, weight=1)
@@ -376,11 +435,15 @@ class App(*Base):
         self.lbl_insignia.pack(side="left", padx=10)
         self.btn_corregir = ctk.CTkButton(top, text="✏  Corregir…", width=110, height=30, fg_color=ROJO,
                                           hover_color="#8e0000", command=self._corregir)
-        for texto, cmd in (("Rehacer", self._rehacer), ("Procesar ahora", self._procesar_ahora),
-                           ("Abrir carpeta", self._abrir_resultado), ("Excel", self._abrir_indice)):
-            ctk.CTkButton(top, text=texto, width=100, height=30, fg_color="white", text_color="#333",
-                          border_width=1, border_color="#cfd8dc", hover_color=GRIS_CLARO,
-                          command=cmd).pack(side="right", padx=3)
+        self._botones_tanda = []
+        for texto, corto, cmd in (("Rehacer", "Rehacer", self._rehacer),
+                                  ("Procesar ahora", "Procesar", self._procesar_ahora),
+                                  ("Abrir carpeta", "Carpeta", self._abrir_resultado),
+                                  ("Excel", "Excel", self._abrir_indice)):
+            b = ctk.CTkButton(top, text=texto, width=100, height=30, fg_color="white", text_color="#333",
+                              border_width=1, border_color="#cfd8dc", hover_color=GRIS_CLARO, command=cmd)
+            b.pack(side="right", padx=3)
+            self._botones_tanda.append((b, texto, corto))
         self.btn_corregir.pack(side="right", padx=3)
         self.lbl_sub = ctk.CTkLabel(r, text="", font=(FUENTE, 12), text_color=GRIS, anchor="w")
         self.lbl_sub.pack(fill="x", padx=18)
