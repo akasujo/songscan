@@ -746,11 +746,9 @@ class App(*Base):
             self.lbl_detalle.configure(text="Doble clic en una factura para abrir su PDF.", text_color=GRIS)
         self._filtrar(self.filtro.get())
         destino = self.salida / t.nombre
-        if (destino / correcciones.PARA_CORREGIR).exists() and t.estado in ("lista", "problemas"):
-            # Siempre se puede corregir; en rojo si hay algo para revisar.
-            self.btn_corregir.configure(state="normal", fg_color=ROJO if t.estado == "problemas" else AZUL)
-        else:
-            self.btn_corregir.configure(state="disabled", fg_color="#cfd8dc")
+        # El botón siempre se ve y se puede tocar (gris apagado no se distinguía); en rojo si hay algo para
+        # revisar. Si la tanda todavía no se puede corregir, _corregir explica por qué y qué tocar.
+        self.btn_corregir.configure(state="normal", fg_color=ROJO if t.estado == "problemas" else AZUL)
         # El LEEME se guarda dentro de Otros (junto a lo que hay que revisar).
         leeme = next((r for r in (destino / "Otros" / LEEME, destino / LEEME) if r.exists()), destino / LEEME)
         self._poner(self.txt_problemas, leeme.read_text(encoding="utf-8-sig", errors="replace")
@@ -1038,6 +1036,17 @@ class App(*Base):
             return
         nombre = self.seleccion
         destino = self.salida / nombre
+        if not (destino / correcciones.PARA_CORREGIR).exists():
+            estado = getattr(self.tandas.get(nombre), "estado", "")
+            if estado == "error":
+                texto = ("Esta tanda terminó con un error, así que todavía no hay nada para corregir.\n\n"
+                         "Tocá «Rehacer» y, cuando termine, «Corregir…» otra vez.")
+            elif estado in ("procesando", "en_cola"):
+                texto = "Esta tanda se está procesando. Cuando termine, tocá «Corregir…» otra vez."
+            else:
+                texto = "Esta tanda todavía no se procesó. Tocá «Procesar ahora» y después «Corregir…»."
+            messagebox.showinfo(TITULO, texto)
+            return
         items = _leer_json(destino / correcciones.PARA_CORREGIR).get("items", [])
         if not items:
             messagebox.showinfo(TITULO, "Esta tanda no tiene nada para corregir. Si recién se actualizó el "
