@@ -43,6 +43,18 @@ def _heredar_por_archivo(paginas: list[Pagina]) -> None:
                 p.avisos.append("Tipo tomado de la primera página del mismo archivo")
 
 
+def _mail_con_orden_de_compra(paginas: list[Pagina]) -> None:
+    """Mail impreso cuya hoja siguiente (del mismo PDF) es la orden de compra que el mail manda (Tamash:
+    "Les dejo el print de la OC correspondiente", en la 2.ª hoja): la 1.ª hoja es parte de esa orden, no
+    un "otro" suelto."""
+    for p, q in zip(paginas, paginas[1:]):
+        if (p.tipo == "mail_impreso" and q.tipo.startswith("orden_compra") and q.numero_propio
+                and q.archivo == p.archivo and q.pagina == p.pagina + 1 and not p.a_mano):
+            p.tipo, p.tipo_nombre, p.otro = q.tipo, q.tipo_nombre, False
+            p.numero_propio, p.orden_compra = q.numero_propio, q.orden_compra
+            p.avisos.append("Mail con la orden de compra en la hoja siguiente")
+
+
 def _unir_hojas(docs: list[tuple[Pagina, Grupo | None]]) -> list[tuple[Documento, Grupo | None]]:
     """Une las hojas consecutivas de un mismo documento (mismo tipo y mismo N° propio)."""
     out: list[tuple[Documento, Grupo | None]] = []
@@ -159,6 +171,7 @@ def agrupar(paginas: list[Pagina], tipos: list[TipoDocumento], pistas_carpeta: d
     res = Resultado()
     tipos_por_id = {t.id: t for t in tipos}
     _heredar_por_archivo(paginas)
+    _mail_con_orden_de_compra(paginas)
 
     grupos: dict[str, Grupo] = {}
     notas: dict[str, Grupo] = {}

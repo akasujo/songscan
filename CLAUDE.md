@@ -125,6 +125,12 @@ invalidar la caché.
   revisar. Las cantidades de los remitos se suman contra CANT. MERCADERIA. Remito que la factura nombra y
   no se escaneó: observación. La OC de Corporación ("Orden de compra STX 37075") es otro documento
   (`catalogo/otros/orden_compra_corporacion.yaml`) y se asocia por OC.
+  También el formato con logo de Southex (2 hojas, "Pag. 1 de 2"): el OCR parte "com pra" y el número
+  ("STX 31 665"), por eso el formato `junto` del catálogo (junta cifras separadas por espacios). El mail
+  impreso de Tamash con "ORDEN DE COMPRA STX 38801" en la 2.ª hoja: las dos hojas son la OC
+  (`agrupar._mail_con_orden_de_compra`), no un "otro". La OC de la factura se controla con la del recuadro
+  de observaciones, arriba de la lista de remitos (`orden_compra_obs`, `analizar._orden_compra`): si difieren
+  en una sola cifra agregada o comida, vale la del recuadro (pasó: "290822" por 29822).
 - Remito de talonario ("R N° 00001-00042830", `remito_talonario.yaml`) e informes de recepción de INC
   (`catalogo/inc/`): no traen la factura; van por orden de escaneo con `es_lo_normal: true` (observación,
   no Otros). La nota de recepción de INC trae "Remito R 0012-000NNNNN" y se asocia por ese número.

@@ -34,6 +34,7 @@ class TipoDocumento:
     requiere: list[str] = field(default_factory=list)
     alguna: list[str] = field(default_factory=list)
     minimo: int = 1
+    ninguna: list[str] = field(default_factory=list)  # frases que descartan este tipo
     campos: list[Campo] = field(default_factory=list)
     campos_extra: list[Campo] = field(default_factory=list)
     tipo_por_titulo: list[dict] = field(default_factory=list)
@@ -43,6 +44,8 @@ class TipoDocumento:
     origen: str = ""
 
     def coincide(self, texto_normalizado: str) -> bool:
+        if any(normalizar(k) in texto_normalizado for k in self.ninguna):
+            return False
         if not all(normalizar(k) in texto_normalizado for k in self.requiere):
             return False
         if self.alguna and sum(1 for k in self.alguna if normalizar(k) in texto_normalizado) < self.minimo:
@@ -81,6 +84,7 @@ def tipo_desde_dict(d: dict, origen: str = "") -> TipoDocumento:
         requiere=list(ident.get("requiere") or []),
         alguna=list(ident.get("alguna") or []),
         minimo=int(ident.get("minimo", 1)),
+        ninguna=list(ident.get("ninguna") or []),
         campos=_campos(d.get("campos")),
         campos_extra=_campos(d.get("campos_extra")),
         tipo_por_titulo=list(d.get("tipo_por_titulo") or []),
@@ -289,6 +293,9 @@ def extraer(texto: str, campos: list[Campo], puntos_de_venta: list[int]) -> dict
             # Números cortos separados por guiones: "3292-3312-3373-3346-" (los remitos que lista la factura).
             out[c.nombre] = [str(int(n)) for n in re.findall(r"\d+", crudo.translate(_CORRECCION_DIGITOS))
                              if int(n)]
+        elif c.formato == "junto":
+            # El OCR a veces parte un número con un espacio ("STX 31 665"): se juntan las cifras.
+            out[c.nombre] = re.sub(r"(?<=\d)\s+(?=\d)", "", crudo).strip()
         elif c.formato == "orden_compra":
             out[c.nombre] = orden_de_compra(crudo)
         elif c.formato == "comprobantes":

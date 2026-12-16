@@ -9,3 +9,6 @@ identificar:
   requiere: ["asunto:"]
   alguna: ["enviado el", "enviado:", "para:", "cc:"]
   minimo: 2
+  # Un mail que trae impresa la orden de compra (Tamash: "Les dejo el print de la OC correspondiente")
+  # es esa orden de compra, no un mail suelto.
+  ninguna: ["orden de compra stx", "orden de com pra stx"]

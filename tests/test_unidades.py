@@ -924,3 +924,54 @@ def test_facturas_de_varias_tandas_van_juntas_por_dia(tipos, tmp_path):
     assert sorted(p.name for p in dia.iterdir()) == ["0012-00050102.pdf"]
     _limpiar_salida_anterior(salida / "Reclamo cencosud", {"archivos": archivos["Reclamo cencosud"]})
     assert not (salida / "Facturas por día" / "2026-12-10").exists()
+
+
+def test_orden_de_compra_southex_con_el_ocr_partido(tipos):
+    """Formato con logo de Southex: el OCR parte la palabra ("com pra") o el número ("31 665")."""
+    from clasificador.catalogo import extraer
+    hoja1 = ("SOULNeH COR PORACION AFILIADA DEL SUR Orden de com pra STX 31665\nEmision: 03-09-2026\n"
+             "Sr./es: INDUSTRIAS ALIMENTICIAS SONG SA\n346.00 | KILO BANANA A GRANEL\n")
+    hoja2 = ("CORPORACION AFILIADA DEL SUR Orden de compra STX 31 665\n"
+             "IMPORTANTE; Sr. Proveedor, se solicita verifiquen las presentaciones y precios detallados en las "
+             "ordenes de compra enviadas.\nEsta orden de compra es única, y para una única entrega.\n")
+    for texto in (hoja1, hoja2):
+        t = clasificar(texto, tipos)
+        assert t.id == "orden_compra_corporacion"
+        datos = extraer(texto, t.campos, [12])
+        assert (datos["orden_compra"], datos["numero_propio"]) == ("31665", "STX 31665")
+
+
+def test_mail_que_trae_la_orden_de_compra_en_la_hoja_siguiente(tipos):
+    """Tamash: mail de pedido cuya 2.ª hoja dice "ORDEN DE COMPRA STX 38801": las dos hojas son la OC."""
+    from clasificador.catalogo import extraer
+    t = clasificar("Les dejo el print de la OC correspondiente a esta solicitud\n"
+                   "ORDEN DE COMPRA STX 38801 - INDUSTRIAS ALIMENTICIAS SONGSA\n", tipos)
+    assert t.id == "orden_compra_corporacion"
+    mail = Pagina(archivo="t.pdf", pagina=1, hash="t", tipo="mail_impreso", tipo_nombre="Mail impreso", otro=True)
+    oc = Pagina(archivo="t.pdf", pagina=2, hash="t", tipo=t.id, tipo_nombre=t.nombre,
+                orden_compra="38801", numero_propio="STX 38801")
+    f = _fac_remitos("t.pdf", "0012-00049879", [], oc="38801")
+    f.pagina = 0
+    res = agrupar([f, mail, oc], tipos)
+    g = next(g for g in res.grupos if g.numero == "0012-00049879")
+    assert len(g.documentos) == 1 and len(g.documentos[0].paginas) == 2
+    assert not res.otros and not g.problemas
+
+
+def test_orden_de_compra_de_la_factura_se_corrige_con_la_del_recuadro():
+    from clasificador.analizar import _orden_compra
+    assert _orden_compra("290822", "29822") == "29822"   # una marca en el papel sumó un 0
+    assert _orden_compra("2982", "29822") == "29822"
+    assert _orden_compra("31665", None) == "31665"
+    assert _orden_compra(None, "29822") == "29822"
+    assert _orden_compra("44004175", "29822") == "44004175"  # muy distintas: vale el encabezado
+
+
+def test_mail_de_una_hoja_con_la_orden_de_compra_es_la_orden(tipos):
+    texto = ("Página 1 de 2\nDe: Elizabeth Aguirre\nEnviado el: jueves, 26 de noviembre de 2026 16:06\n"
+             "Para: ventas\ncc: Luca Gonzalez\nAsunto: Solicitud de Vegetales Procesados 28/11\n"
+             "Les dejo el print de la OC correspondiente a esta solicitud.\n"
+             "ORDEN DE COMPRA STX 37702 - INDUSTRIAS ALIMENTICIAS SONG SA\n")
+    assert clasificar(texto, tipos).id == "orden_compra_corporacion"
+    # un mail cualquiera sigue siendo mail
+    assert clasificar(texto.replace("ORDEN DE COMPRA STX 37702", "Gracias"), tipos).id == "mail_impreso"

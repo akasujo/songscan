@@ -7,16 +7,23 @@ cliente: Corporación Afiliada del Sur
 rotaciones_esperadas: [0]
 hojas_max: 4
 
+# También el formato con el logo de Southex ("Orden de compra STX 31665", "Pag. 1 de 2"), donde el OCR suele
+# partir la palabra ("Orden de com pra") o el número ("STX 31 665"), y el mail de Tamash que trae impresa
+# la línea "ORDEN DE COMPRA STX 38801".
 identificar:
-  alguna: ["orden de compra stx", "corporacion afiliada del sur orden de compra", "entrega: stx"]
+  alguna: ["orden de compra stx", "orden de com pra stx", "corporacion afiliada del sur orden de compra",
+           "entrega: stx", "ordenes de compra enviadas", "esta orden de compra es unica",
+           "print de la oc correspondiente"]
   minimo: 1
 
 campos:
   orden_compra:
-    regex: 'Orden\s*de\s*compra\s*STX\s*(\d{3,12})'
+    regex: 'Orden\s*de\s*com\s?pra\s*STX\s*(\d{3,12}|\d{1,3} \d{3})(?!\d)'
+    formato: junto
   # Las hojas de una misma orden se unen por este número.
   numero_propio:
-    regex: 'Orden\s*de\s*compra\s*(STX\s*\d{3,12})'
+    regex: 'Orden\s*de\s*com\s?pra\s*(STX\s*(?:\d{3,12}|\d{1,3} \d{3}))(?!\d)'
+    formato: junto
 
 vincular:
   - por: orden_compra

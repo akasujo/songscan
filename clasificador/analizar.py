@@ -56,11 +56,24 @@ def _detectar_copia(texto: str, img=None, idioma: str = "spa") -> str | None:
     return copia
 
 
+def _orden_compra(encabezado: str | None, observaciones: str | None) -> str | None:
+    """La orden de compra del encabezado, salvo que la del recuadro de observaciones muestre que el OCR le
+    agregó o le comió una cifra (una sola de diferencia). Si dicen cosas muy distintas, vale el encabezado."""
+    if not observaciones or encabezado == observaciones:
+        return encabezado
+    if not encabezado:
+        return observaciones
+    largo, corto = sorted((encabezado, observaciones), key=len, reverse=True)
+    if len(largo) == len(corto) + 1 and any(largo[:i] + largo[i + 1:] == corto for i in range(len(largo))):
+        return observaciones
+    return encabezado
+
+
 def _aplicar_extra(p: Pagina, texto: str, tipo: TipoDocumento | None, cfg: Config) -> None:
     if tipo is None:
         return
     datos = extraer(texto, tipo.campos_extra, cfg.puntos_de_venta)
-    p.orden_compra = datos.get("orden_compra")
+    p.orden_compra = _orden_compra(datos.get("orden_compra"), datos.get("orden_compra_obs"))
     p.remitos = datos.get("remitos") or []
     p.entregar_en = (datos.get("entregar_en") or "").strip() or None
     p.cantidad = datos.get("cantidad")

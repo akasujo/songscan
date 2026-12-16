@@ -37,6 +37,11 @@ campos_extra:
   # últimos dígitos y separados por guiones (factura de Corporación Afiliada del Sur):
   #     29822                      <- orden de compra
   #     3292-3312-3373-3346-       <- remitos R0001500003292, R0001500003312...
+  # La misma orden de compra, escrita en el recuadro de observaciones justo arriba de la lista de remitos
+  # (ver el ejemplo de arriba). Sirve para corregir la del encabezado si el OCR le agregó o le comió una
+  # cifra por una marca en el papel ("290822" por 29822).
+  orden_compra_obs:
+    regex: '^[^\n\d]{0,6}(\d{5,12})[^\n\d]{0,6}\n[^\n\d]{0,6}(?:\d{3,8}\s?-\s?)+'
   remitos:
     regex: '^[^\n\d]{0,6}((?:\d{3,8}\s?-\s?)+\d{0,8})\s*-?[^\n\d]{0,6}\n(?:[^\n]*\n)?[^\n]*ENTREGAR\s*EN'
     formato: numeros
