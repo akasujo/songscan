@@ -12,7 +12,27 @@ from .imagen import rotar
 
 
 RUTAS_WINDOWS = (r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-                 r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")
+                 r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+                 r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe",
+                 r"%LOCALAPPDATA%\Tesseract-OCR\tesseract.exe")
+
+
+def _rutas_windows() -> list[str]:
+    """Las carpetas habituales y la que anotó el instalador en el registro de Windows."""
+    import os
+    rutas = [os.path.expandvars(r) for r in RUTAS_WINDOWS]
+    try:
+        import winreg
+    except ImportError:  # fuera de Windows
+        return rutas
+    for raiz in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for clave in (r"SOFTWARE\Tesseract-OCR", r"SOFTWARE\WOW6432Node\Tesseract-OCR"):
+            try:
+                with winreg.OpenKey(raiz, clave) as k:
+                    rutas.append(os.path.join(winreg.QueryValueEx(k, "InstallDir")[0], "tesseract.exe"))
+            except OSError:
+                pass
+    return rutas
 
 
 # Carpeta de idiomas propia del proyecto. Permite agregar el español sin permisos
@@ -27,7 +47,7 @@ def configurar(tesseract_cmd: str = "") -> None:
     import os
     import shutil
     if not tesseract_cmd and not shutil.which("tesseract"):
-        tesseract_cmd = next((r for r in RUTAS_WINDOWS if os.path.exists(r)), "")
+        tesseract_cmd = next((r for r in _rutas_windows() if os.path.exists(r)), "")
     if tesseract_cmd:
         pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
     if (TESSDATA_LOCAL / "spa.traineddata").exists():

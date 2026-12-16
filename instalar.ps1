@@ -77,17 +77,53 @@ if (-not $python) {
 
 # ---------------------------------------------------------------- 2. Tesseract (OCR)
 Paso "Tesseract (lector de texto)"
-$rutasTess = "C:\Program Files\Tesseract-OCR", "C:\Program Files (x86)\Tesseract-OCR", "$env:LOCALAPPDATA\Programs\Tesseract-OCR"
-function Buscar-Tesseract { $rutasTess | Where-Object { Test-Path "$_\tesseract.exe" } | Select-Object -First 1 }
+$tessUrl = "https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
+$tessUsuario = "$env:LOCALAPPDATA\Programs\Tesseract-OCR"
+function Buscar-Tesseract {
+    $rutas = @("C:\Program Files\Tesseract-OCR", "C:\Program Files (x86)\Tesseract-OCR", $tessUsuario,
+               "$env:LOCALAPPDATA\Tesseract-OCR")
+    foreach ($clave in "HKLM:\SOFTWARE\Tesseract-OCR", "HKCU:\SOFTWARE\Tesseract-OCR",
+                       "HKLM:\SOFTWARE\WOW6432Node\Tesseract-OCR") {
+        $dir = (Get-ItemProperty $clave -ErrorAction SilentlyContinue).InstallDir
+        if ($dir) { $rutas += $dir }
+    }
+    Refrescar-Path
+    $cmd = Get-Command tesseract -ErrorAction SilentlyContinue
+    if ($cmd) { $rutas += (Split-Path $cmd.Source) }
+    $rutas | Where-Object { $_ -and (Test-Path (Join-Path $_ "tesseract.exe")) } | Select-Object -First 1
+}
 $tess = Buscar-Tesseract
-if (-not $tess) {
-    if (-not (Hay-Winget)) { Falla "No hay Tesseract. Instalarlo desde https://github.com/UB-Mannheim/tesseract/wiki" }
-    Write-Host "Instalando Tesseract (Windows puede pedir permiso: aceptar)..."
+if (-not $tess -and (Hay-Winget)) {
+    Write-Host "Instalando Tesseract con winget (Windows puede pedir permiso: aceptar)..."
     winget install -e --id UB-Mannheim.TesseractOCR --silent --accept-package-agreements --accept-source-agreements
     $tess = Buscar-Tesseract
-    if (-not $tess) { Falla "No se pudo instalar Tesseract. Instalarlo desde https://github.com/UB-Mannheim/tesseract/wiki" }
+}
+if (-not $tess) {
+    # Sin winget (o si falló): el instalador de UB Mannheim, el que recomienda Tesseract para Windows.
+    Write-Host "Bajando Tesseract (unos 50 MB)..."
+    $inst = Join-Path $env:TEMP "tesseract-instalador.exe"
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $tessUrl -OutFile $inst -UseBasicParsing
+    } catch { Falla "No se pudo bajar Tesseract. Instalarlo a mano desde https://github.com/UB-Mannheim/tesseract/wiki (el instalador de 64 bits, todo 'Siguiente') y volver a ejecutar instalar.bat." }
+    Write-Host "Instalando Tesseract (si Windows pide permiso, aceptar)..."
+    try { Start-Process $inst -Wait -ArgumentList "/S", "/D=$tessUsuario" } catch {}
+    Remove-Item $inst -ErrorAction SilentlyContinue
+    $tess = Buscar-Tesseract
+    if (-not $tess) { Falla "No se pudo instalar Tesseract. Instalarlo a mano desde https://github.com/UB-Mannheim/tesseract/wiki (el instalador de 64 bits, todo 'Siguiente') y volver a ejecutar instalar.bat." }
 }
 Write-Host "Tesseract en $tess"
+# Si quedó en una carpeta poco común, se anota en config.yaml para que el programa lo encuentre siempre.
+$exeTess = Join-Path $tess "tesseract.exe"
+$config = Join-Path $raiz "config.yaml"
+if ((Test-Path $config) -and ($tess -notlike "*Program Files*") -and ($tess -ne $tessUsuario)) {
+    $texto = Get-Content $config -Raw -Encoding UTF8
+    $linea = "tesseract_cmd: '" + $exeTess + "'"
+    if ($texto -match "(?m)^tesseract_cmd:.*$") { $texto = $texto -replace "(?m)^tesseract_cmd:.*$", $linea }
+    else { $texto = $texto.TrimEnd() + "`r`n" + $linea + "`r`n" }
+    [IO.File]::WriteAllText($config, $texto, (New-Object Text.UTF8Encoding $false))
+    Write-Host "Anotado en config.yaml: $linea"
+}
 
 # Idiomas en la carpeta tessdata del programa: así se agrega el español sin permisos de administrador.
 $tessdata = Join-Path $raiz "tessdata"

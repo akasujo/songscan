@@ -20,6 +20,12 @@
    la primera pantalla **tildar "Add python.exe to PATH"** y tocar *Install Now*. Después cerrar la
    ventana negra y volver a hacer doble clic en `instalar.bat`. El Python que abre la Tienda de
    Windows al escribir `python` no sirve: no es un Python instalado.
+
+   **Si falla Tesseract** (el lector de texto): el instalador lo baja e instala solo. Si Windows
+   pregunta si permitir cambios, tocar **Sí**. Si igual falla, instalarlo a mano desde
+   <https://github.com/UB-Mannheim/tesseract/wiki> (el instalador de 64 bits, todo *Siguiente*, sin
+   cambiar la carpeta) y volver a hacer doble clic en `instalar.bat`. El idioma español no hace
+   falta elegirlo: lo pone el instalador.
 3. Abrir **`config.yaml`** con el Bloc de notas y revisar las dos carpetas:
 
    ```yaml
