@@ -2,17 +2,23 @@
 
 ## Instalación (una sola vez)
 
-1. **Bajar el programa** a una carpeta fija, por ejemplo `C:\songscan`. Hay dos formas:
-   - con Git instalado, en PowerShell: `cd C:\` y después `git clone https://github.com/akasujo/songscan`;
-   - o en <https://github.com/akasujo/songscan>: botón verde **Code → Download ZIP**, y descomprimirlo
-     en `C:\songscan`.
-2. Hacer doble clic en **`instalar.bat`**. Hace todo solo, con conexión a internet:
+1. **Lo más fácil:** bajar solo el archivo **`Instalar songscan.bat`** desde
+   <https://github.com/akasujo/songscan/blob/main/Instalar%20songscan.bat> (botón de descarga ⬇ arriba a
+   la derecha), y hacerle doble clic. Hace todo solo, con conexión a internet:
+   - baja el programa a `C:\songscan`;
    - instala Python y Tesseract (el lector de texto) si faltan; para Tesseract, Windows puede
-     pedir permiso: aceptar;
-   - baja el idioma español del OCR;
-   - instala las librerías y crea el acceso directo **"Clasificador de comprobantes"** en el escritorio.
+     preguntar si permitir cambios: tocar **Sí**;
+   - baja el idioma español del OCR e instala las librerías;
+   - pregunta, con una ventanita, la carpeta donde el escáner deja los PDF y la de resultados (si ya
+     están en `config.yaml` y existen, no pregunta);
+   - crea el acceso directo **"Clasificador de comprobantes"** en el escritorio y abre el programa.
 
-   Tarda unos minutos y al final tiene que decir **"Todo listo."**.
+   Tarda unos minutos. Para **actualizar** después, el mismo doble clic: baja lo nuevo sin tocar
+   `config.yaml`, y si había documentos enseñados que cambiaron, guarda antes una copia en
+   `C:\songscan\respaldo <fecha>`.
+
+   Si ya tenés el programa en una carpeta (con `git clone` o el ZIP de GitHub), también sirve el
+   doble clic en **`instalar.bat`** dentro de esa carpeta: hace lo mismo menos bajar el programa.
 
    **Si dice que no hay Python:** el instalador busca Python en todos lados y, si no está, lo baja
    solo de python.org (para el usuario, sin permisos de administrador). Si igual falla (por ejemplo,
@@ -26,7 +32,7 @@
    <https://github.com/UB-Mannheim/tesseract/wiki> (el instalador de 64 bits, todo *Siguiente*, sin
    cambiar la carpeta) y volver a hacer doble clic en `instalar.bat`. El idioma español no hace
    falta elegirlo: lo pone el instalador.
-3. Abrir **`config.yaml`** con el Bloc de notas y revisar las dos carpetas:
+3. Las carpetas se pueden cambiar después en **`config.yaml`** (con el Bloc de notas):
 
    ```yaml
    carpeta_madre: D:/Escaneos          # donde el escáner guarda los PDF

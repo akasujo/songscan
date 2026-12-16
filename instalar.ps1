@@ -90,7 +90,7 @@ function Buscar-Tesseract {
     Refrescar-Path
     $cmd = Get-Command tesseract -ErrorAction SilentlyContinue
     if ($cmd) { $rutas += (Split-Path $cmd.Source) }
-    $rutas | Where-Object { $_ -and (Test-Path (Join-Path $_ "tesseract.exe")) } | Select-Object -First 1
+    $rutas | Where-Object { $_ -and (Test-Path ([IO.Path]::Combine($_, "tesseract.exe"))) } | Select-Object -First 1
 }
 $tess = Buscar-Tesseract
 if (-not $tess -and (Hay-Winget)) {
@@ -163,6 +163,32 @@ Paso "Verificando"
 & $venvPy -m clasificador verificar
 if ($LASTEXITCODE -ne 0) { Falla "La verificacion encontro problemas (ver arriba)." }
 
+# ---------------------------------------------------------------- 4b. Carpetas
+Paso "Carpetas de escaneos y de resultados"
+# Si la carpeta de config.yaml no existe, se pregunta con una ventana; si se cancela, se crea la de siempre.
+Add-Type -AssemblyName System.Windows.Forms
+$config = Join-Path $raiz "config.yaml"
+$texto = Get-Content $config -Raw -Encoding UTF8
+$cambio = $false
+foreach ($c in @(@{ clave = "carpeta_madre"; pregunta = "Elegir la carpeta donde el escáner guarda los PDF" },
+                 @{ clave = "carpeta_salida"; pregunta = "Elegir la carpeta donde el programa deja los resultados (facturas ordenadas, índice, Otros)" })) {
+    $m = [regex]::Match($texto, "(?m)^" + $c.clave + ":[ \t]*([^\r\n#]*[^\s#])?")
+    $actual = if ($m.Success) { $m.Groups[1].Value.Trim("'`"") } else { "" }
+    if ($actual -and (Test-Path $actual)) { Write-Host "$($c.clave): $actual"; continue }
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = $c.pregunta
+    $dlg.ShowNewFolderButton = $true
+    if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $nueva = $dlg.SelectedPath }
+    else { $nueva = $actual; if (-not $nueva) { $nueva = "C:\" + $(if ($c.clave -eq "carpeta_madre") { "Escaneos" } else { "Escaneos_Salida" }) } }
+    New-Item -ItemType Directory -Force $nueva | Out-Null
+    $linea = $c.clave + ": " + ($nueva -replace "\\", "/")
+    if ($m.Success) { $texto = $texto.Remove($m.Index, $m.Length).Insert($m.Index, $linea) }
+    else { $texto = $texto.TrimEnd() + "`r`n" + $linea + "`r`n" }
+    $cambio = $true
+    Write-Host "$linea"
+}
+if ($cambio) { [IO.File]::WriteAllText($config, $texto, (New-Object Text.UTF8Encoding $false)) }
+
 # ---------------------------------------------------------------- 5. Acceso directo
 Paso "Acceso directo en el escritorio"
 $icono = Join-Path $raiz "icono.ico"
@@ -178,3 +204,5 @@ $s.Save()
 
 Write-Host ""
 Write-Host "Listo. Abrir 'Clasificador de comprobantes' desde el escritorio." -ForegroundColor Green
+# Se abre el programa para empezar a usarlo.
+Start-Process (Join-Path $raiz ".venv\Scripts\pythonw.exe") -ArgumentList "-m", "clasificador.app" -WorkingDirectory $raiz
