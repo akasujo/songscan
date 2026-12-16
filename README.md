@@ -35,6 +35,7 @@ Salida/
       CENCOSUD S.A/             un cliente
         0012-000NNNNN.pdf       factura (ORIGINAL antes que DUPLICADO) + sus documentos, derechos
   Resumen mensual por cliente.xlsx
+  Reclamos/<fecha> <nombre>/    copias de las facturas impagas pedidas en un Excel + todas juntas + detalle
 Salida/<lote>/
   Otros/            facturas con problemas, documentos sin asociar, listados
                     + "LEEME - Problemas de cada factura.txt"

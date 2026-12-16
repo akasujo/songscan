@@ -133,5 +133,11 @@ invalidar la caché.
   varias, a revisar.
 - Orden de compra de la factura: formato `orden_compra` (número de 5 a 12 cifras en las 3 líneas que
   siguen al rótulo, sin CUIT ni fechas). Con las muestras: 51 de 53 facturas.
+- Reclamos (`clasificador/reclamos.py`, botón «📨 Reclamos», `App._reclamos`): el usuario carga el Excel de
+  facturas impagas que le pasa el gerente (formato libre: columna por título N_COMP/Factura/Nro, o cualquier
+  celda con número completo) y se arma `<salida>/Reclamos/<fecha> <nombre>/` con copias de los PDF en el orden
+  del Excel, las NC sueltas que las corrigen, `Todas las facturas juntas.pdf` y `Detalle del reclamo.xlsx`
+  (hoja «Faltan escanear»). Número corto en dos puntos de venta: vale el principal; si no está, a revisar.
+  Las carpetas de Reclamos no son tandas (no tienen `indice.csv` arriba).
 - Tango (`clasificador/tango.py`): solo lectura del último `.xlsx` en `<salida>/Tango/`. Si cambia
   el Excel, las tandas se rehacen (firma en el manifiesto). Un importe distinto es observación, no Otros.

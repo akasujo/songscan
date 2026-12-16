@@ -74,6 +74,20 @@
      problemas, con diferencias, notas de crédito y débito, neto) y una hoja *Detalle* para filtrar.
      Una factura escaneada dos veces cuenta una sola vez. Sin ventana: `procesar.bat` también lo arma, y
      en una consola `python -m clasificador resumen-mensual`.
+   - **📨 Reclamos** arma la carpeta para reclamar facturas impagas. Se elige (o se arrastra) el Excel que
+     pasa el gerente: sirve cualquier Excel que tenga los números de factura, como en Tango
+     (`A0001200048386`), completos (`0012-00048386`) o solo el número (`48386`). Las notas de crédito y los
+     recibos del Excel se saltean. La ventana muestra cada factura: **escaneada**, **escaneada con un
+     aviso** (amarillo) o **FALTA ESCANEAR** (rojo); doble clic abre el PDF. Se pone un nombre (por ejemplo
+     «Cencosud diciembre») y **Armar la carpeta del reclamo** crea `Reclamos/<fecha> <nombre>/` dentro de
+     la carpeta de resultados con:
+     - una copia del PDF de cada factura escaneada (con sus documentos), numeradas en el orden del Excel,
+       y las notas de crédito sueltas que la corrigen;
+     - `Todas las facturas juntas.pdf`, listo para mandar por mail;
+     - `Detalle del reclamo.xlsx`: cada factura con fecha, cliente, importe, estado y documentos, y una
+       hoja *Faltan escanear* con las que hay que buscar en los pilones.
+     Si un número corto existe en dos puntos de venta (12 y 13), no adivina: lo marca para revisar. Los
+     PDF se copian: las tandas y los escaneos originales no se tocan.
    - En **⚙ Carpetas** se cambian las carpetas y se puede marcar que el programa se abra al iniciar
      Windows, para que procese solo todo el día.
 

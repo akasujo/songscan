@@ -31,7 +31,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import customtkinter as ctk
 
-from . import __version__, correcciones, resumen, tango
+from . import __version__, correcciones, reclamos, resumen, tango
 from .buscar import coincide
 from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
@@ -268,6 +268,8 @@ class App(*Base):
                      font=(FUENTE, 11)).pack(side="left", pady=(8, 0))
         ctk.CTkButton(cab, text="⚙  Carpetas", width=110, fg_color="transparent", border_width=1,
                       border_color="#a5d6a7", hover_color=VERDE, command=self._configurar).pack(side="right", padx=14)
+        ctk.CTkButton(cab, text="📨  Reclamos", width=120, fg_color="transparent", border_width=1,
+                      border_color="#a5d6a7", hover_color=VERDE, command=self._reclamos).pack(side="right", padx=(0, 10))
         ctk.CTkButton(cab, text="📊  Resumen mensual", width=150, fg_color="transparent", border_width=1,
                       border_color="#a5d6a7", hover_color=VERDE, command=self._resumen_mensual).pack(side="right")
         ctk.CTkButton(cab, text="🧠  Enseñar documentos", width=170, fg_color="transparent", border_width=1,
@@ -877,6 +879,154 @@ class App(*Base):
             return
         self._estado(f"📊  Resumen mensual por cliente: {ruta}")
         _abrir(ruta)
+
+    # ================= reclamos =================
+    def _reclamos(self) -> None:
+        """Armar un reclamo: se carga el Excel de facturas impagas (el del gerente) y se arma una carpeta con
+        las facturas que ya están escaneadas, un PDF con todas juntas y el detalle de las que faltan.
+        Los PDF se copian: las tandas y los escaneos originales no se tocan."""
+        if getattr(self, "_v_reclamos", None) is not None and self._v_reclamos.winfo_exists():
+            self._v_reclamos.lift()
+            return
+        v = self._v_reclamos = ctk.CTkToplevel(self, fg_color=FONDO)
+        v.title("Armar un reclamo")
+        v.geometry("1150x680")
+        v.transient(self)
+        v.after(150, lambda: (v.lift(), v.focus_force()))
+        if icono().exists():
+            v.after(300, lambda: v.iconbitmap(str(icono())))
+        estado = {"resultados": [], "excel": None}
+
+        caja = ctk.CTkFrame(v, fg_color="white", corner_radius=12)
+        caja.pack(fill="x", padx=14, pady=(14, 8))
+        ctk.CTkLabel(caja, text="1. Cargá el Excel con las facturas impagas", font=(FUENTE, 14, "bold"),
+                     anchor="w").pack(fill="x", padx=14, pady=(12, 0))
+        ctk.CTkLabel(caja, text=("Sirve cualquier Excel que tenga los números de factura (como en Tango "
+                                 "«A0001200048386», «0012-00048386» o solo «48386»). También se puede arrastrar "
+                                 "acá." if self.dnd else "Sirve cualquier Excel que tenga los números de factura "
+                                 "(como en Tango «A0001200048386», «0012-00048386» o solo «48386»)."),
+                     font=(FUENTE, 12), text_color=GRIS, anchor="w", justify="left", wraplength=900).pack(
+            fill="x", padx=14)
+        fila = ctk.CTkFrame(caja, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(8, 12))
+        lbl_excel = ctk.CTkLabel(fila, text="Todavía no se cargó ningún Excel.", font=(FUENTE, 12), anchor="w")
+        ctk.CTkButton(fila, text="Elegir Excel…", fg_color=VERDE, hover_color=VERDE_OSC, height=34,
+                      font=(FUENTE, 12, "bold"), command=lambda: elegir()).pack(side="left")
+        lbl_excel.pack(side="left", padx=12, fill="x", expand=True)
+
+        lbl_res = ctk.CTkLabel(v, text="", font=(FUENTE, 14, "bold"), anchor="w")
+        lbl_res.pack(fill="x", padx=18)
+        marco = ctk.CTkFrame(v, fg_color="white", border_width=1, border_color="#dfe3e1", corner_radius=8)
+        cols = (("n", "N°", 40), ("factura", "Factura", 130), ("fecha", "Fecha", 90), ("cliente", "Cliente", 230),
+                ("importe", "Importe", 110), ("estado", "Estado", 170), ("detalle", "Observaciones", 300))
+        tabla = ttk.Treeview(marco, columns=[c for c, _, _ in cols], show="headings", style="F.Treeview")
+        for c, t, w in cols:
+            tabla.heading(c, text=t)
+            tabla.column(c, width=w, minwidth=40, anchor="e" if c in ("importe", "n") else "w",
+                         stretch=c == "detalle")
+        tabla.tag_configure("falta", background=ROJO_CLARO)
+        tabla.tag_configure("varias", background=ROJO_CLARO)
+        tabla.tag_configure("con problemas", background=AMARILLO_CLARO)
+        sy = ctk.CTkScrollbar(marco, command=tabla.yview)
+        tabla.configure(yscrollcommand=sy.set)
+        tabla.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=4)
+        sy.grid(row=0, column=1, sticky="ns")
+        marco.grid_rowconfigure(0, weight=1)
+        marco.grid_columnconfigure(0, weight=1)
+
+        pie = ctk.CTkFrame(v, fg_color="white", corner_radius=12)
+        pie.pack(fill="x", side="bottom", padx=14, pady=(8, 14))
+        ctk.CTkLabel(pie, text="2. Nombre del reclamo:", font=(FUENTE, 13, "bold")).pack(side="left", padx=(14, 6),
+                                                                                      pady=12)
+        nombre = ctk.CTkEntry(pie, width=280, font=(FUENTE, 12), placeholder_text="ej.: Cencosud diciembre")
+        nombre.pack(side="left")
+        b_armar = ctk.CTkButton(pie, text="📁  Armar la carpeta del reclamo", fg_color=VERDE, hover_color=VERDE_OSC,
+                                height=36, font=(FUENTE, 13, "bold"), state="disabled", command=lambda: armar())
+        b_armar.pack(side="right", padx=14)
+        ctk.CTkButton(pie, text="📂  Reclamos anteriores", fg_color="white", text_color=VERDE, border_width=1,
+                      border_color=VERDE, hover_color=VERDE_CLARO, height=36,
+                      command=lambda: abrir_anteriores()).pack(side="right")
+        marco.pack(fill="both", expand=True, padx=14, pady=(4, 0))
+        tabla.bind("<Double-1>", lambda e: abrir_fila())
+
+        def cargar(ruta: Path) -> None:
+            try:
+                pedidos = reclamos.leer_excel(ruta)
+            except Exception as e:
+                messagebox.showerror(TITULO, f"No se pudo leer «{ruta.name}»:\n{e}", parent=v)
+                return
+            if not pedidos:
+                messagebox.showwarning(TITULO, f"En «{ruta.name}» no se encontró ningún número de factura.\n"
+                                               "Fijate que tenga una columna con los números (por ejemplo "
+                                               "«N_COMP», «Factura» o «Nro»).", parent=v)
+                return
+            res = reclamos.buscar(self.salida, pedidos, (self.cfg.puntos_de_venta or [12])[0])
+            estado["resultados"], estado["excel"] = res, ruta
+            lbl_excel.configure(text=f"📄  {ruta.name}  ({len(pedidos)} facturas)")
+            if not nombre.get().strip():
+                nombre.insert(0, ruta.stem)
+            tabla.delete(*tabla.get_children())
+            for i, r in enumerate(res, start=1):
+                f = r.fila or {}
+                imp = f.get("importe") or tango.importe_texto(r.pedido.importe).replace("$ ", "")
+                tabla.insert("", "end", iid=str(i - 1), tags=(r.estado,), values=(
+                    i, r.numero, tango.fecha_corta(f.get("fecha") or r.pedido.fecha),
+                    f.get("cliente") or r.pedido.cliente, f"$ {imp}" if imp else "", reclamos.ESTADOS[r.estado],
+                    r.detalle or f.get("documentos_asociados", "")))
+            faltan = sum(not r.encontrada for r in res)
+            lbl_res.configure(text=("✅  " if not faltan else "⚠️  ") + reclamos.resumen_texto(res)
+                              + ("  Las que faltan quedan marcadas en rojo." if faltan else ""),
+                              text_color=VERDE_OSC if not faltan else "#b26a00")
+            b_armar.configure(state="normal" if any(r.encontrada for r in res) else "disabled")
+
+        def elegir() -> None:
+            ruta = filedialog.askopenfilename(parent=v, title="Excel con las facturas impagas",
+                                              filetypes=[("Excel", "*.xlsx *.xlsm *.csv"), ("Todos", "*.*")])
+            if ruta:
+                cargar(Path(ruta))
+
+        def abrir_fila() -> None:
+            sel = tabla.selection()
+            if sel and estado["resultados"][int(sel[0])].pdf:
+                _abrir(estado["resultados"][int(sel[0])].pdf)
+
+        def abrir_anteriores() -> None:
+            carpeta = self.salida / reclamos.CARPETA
+            carpeta.mkdir(parents=True, exist_ok=True)
+            _abrir(carpeta)
+
+        def armar() -> None:
+            res = estado["resultados"]
+            faltan = [r for r in res if not r.encontrada]
+            if faltan and not messagebox.askyesno(
+                    TITULO, f"Faltan escanear {len(faltan)} de {len(res)} facturas. ¿Armar la carpeta igual con las "
+                            "que están? En el detalle quedan anotadas las que faltan.", parent=v):
+                return
+            try:
+                v.configure(cursor="watch")
+                v.update_idletasks()
+                destino = reclamos.armar(self.salida, res, nombre.get().strip() or estado["excel"].stem)
+            except Exception as e:
+                messagebox.showerror(TITULO, f"No se pudo armar la carpeta del reclamo:\n{e}", parent=v)
+                return
+            finally:
+                v.configure(cursor="")
+            self._estado(f"📨  Reclamo armado: {destino}")
+            _abrir(destino)
+
+        def soltar(evento) -> None:
+            rutas = [Path(p) for p in v.tk.splitlist(evento.data)]
+            excel = [p for p in rutas if p.suffix.lower() in (".xlsx", ".xlsm", ".csv", ".xls")]
+            if excel:
+                cargar(excel[0])
+            return "break"
+
+        if self.dnd:
+            try:
+                v.drop_target_register(DND_FILES)
+                v.dnd_bind("<<Drop>>", soltar)
+            except Exception:
+                pass
 
     # ================= corrección a mano =================
     def _corregir(self) -> None:
