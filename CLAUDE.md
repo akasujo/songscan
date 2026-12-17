@@ -95,6 +95,9 @@ invalidar la caché.
   Cifra ilegible → no se compara. Es observación (columna `diferencias`), nunca Otros. Validado con el
   reclamo real: 5 de 35, entre ellas una con "cod. 11910 no se recibió" en el parte. NC que suman más que
   su factura: también observación.
+- Un PDF que ya se procesó en otra tanda (mismo hash, `<salida>/.registro.json`) NO se saltea: el usuario
+  pidió que la tanda se procese igual aunque haya facturas repetidas. Se avisa en el log y sus facturas
+  van por `agregados` (no se repiten hojas). El registro guarda la primera tanda donde apareció.
 - Factura reescaneada en otra tanda (`clasificador/agregados.py`, `<salida>/.agregados.json`): lo nuevo
   se agrega al PDF de la tanda dueña, que se rearma desde sus hojas propias + aportes (idempotente). La
   fila de la tanda nueva apunta con `../<tanda>/...`. Si la dueña se rehace y la factura ya no está bien,

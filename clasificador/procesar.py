@@ -80,16 +80,15 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         aviso(f"No hay PDF en {entrada}")
         return None, destino
 
-    # Registro global de archivos ya procesados (por hash), para no duplicar entre lotes.
+    # Registro global de archivos ya procesados (por hash). Un archivo que ya se procesó en otra tanda NO
+    # se saltea (el usuario quiere que la tanda se procese igual): sus facturas se juntan con las de la
+    # tanda anterior (agregados.py), que solo suma lo que no tenía, así que no se repiten hojas.
     ruta_registro = salida / ".registro.json"
     registro = _leer_json(ruta_registro)
     duplicados = [e for e in entradas if registro.get(e.hash, lote) != lote]
     for e in duplicados:
-        aviso(f"  Se omite {e.rel}: el mismo archivo ya se procesó en el lote \"{registro[e.hash]}\".")
-    entradas = [e for e in entradas if e not in duplicados]
-    if not entradas:
-        aviso("No quedan archivos nuevos para procesar en este lote.")
-        return None, destino
+        aviso(f"  {e.rel} ya se había escaneado en la tanda \"{registro[e.hash]}\": se procesa igual y sus "
+              "facturas se juntan con las de esa tanda, sin repetir hojas.")
 
     hashes = sorted(e.hash for e in entradas)
     manifiesto = _leer_json(destino / MANIFIESTO)
@@ -137,7 +136,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         creados.append(leeme)
     resumen = resumir(res)
     extra = [f"Entrada: {entrada}" + ("" if lote == entrada.name else f" (archivos sueltos del lote {lote})"), f"Archivos: {len(entradas)} ({len(paginas)} páginas)",
-             *(f"Omitido (ya procesado en otro lote): {e.rel}" for e in duplicados),
+             *(f"Ya escaneado en la tanda \"{registro[e.hash]}\" (se procesó igual): {e.rel}" for e in duplicados),
              *resumen, f"Tiempo: {time.time() - t0:.0f} s"]
     creados.append(escribir_log(paginas, res, rutas, destino, extra))
 
@@ -152,7 +151,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         "clientes": nombres,
     })
     for e in entradas:
-        registro[e.hash] = lote
+        registro.setdefault(e.hash, lote)  # queda anotada la primera tanda donde apareció
     _escribir_json(ruta_registro, registro)
     for linea in resumen:
         aviso(linea)
