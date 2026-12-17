@@ -98,6 +98,11 @@ invalidar la caché.
 - Un PDF que ya se procesó en otra tanda (mismo hash, `<salida>/.registro.json`) NO se saltea: el usuario
   pidió que la tanda se procese igual aunque haya facturas repetidas. Se avisa en el log y sus facturas
   van por `agregados` (no se repiten hojas). El registro guarda la primera tanda donde apareció.
+  Lo escaneado de más va a `<tanda>/Facturas repetidas/` (`exportar.REPETIDAS`, en el manifiesto): la
+  factura agregada a otra tanda entera, y dentro de la tanda (`exportar.separar_repetidas`) la copia con la
+  misma leyenda (ORIGINAL dos veces) o las mismas hojas (mismo hash y página), y los documentos repetidos
+  (mismas hojas o mismo tipo y N° propio). Las hojas seguidas del mismo PDF con la misma leyenda son una
+  sola copia (factura de 2 páginas). Sin leyenda no se adivina. En la ventana, filas grises (tag «Repetida»).
 - Factura reescaneada en otra tanda (`clasificador/agregados.py`, `<salida>/.agregados.json`): lo nuevo
   se agrega al PDF de la tanda dueña, que se rearma desde sus hojas propias + aportes (idempotente). La
   fila de la tanda nueva apunta con `../<tanda>/...`. Si la dueña se rehace y la factura ya no está bien,

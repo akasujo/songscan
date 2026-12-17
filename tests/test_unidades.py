@@ -975,3 +975,39 @@ def test_mail_de_una_hoja_con_la_orden_de_compra_es_la_orden(tipos):
     assert clasificar(texto, tipos).id == "orden_compra_corporacion"
     # un mail cualquiera sigue siendo mail
     assert clasificar(texto.replace("ORDEN DE COMPRA STX 37702", "Gracias"), tipos).id == "mail_impreso"
+
+
+def test_factura_escaneada_dos_veces_en_la_tanda():
+    """La copia de más va a «Facturas repetidas»; una factura de 2 hojas (las dos ORIGINAL) no es repetida."""
+    from clasificador.exportar import separar_repetidas
+    from clasificador.modelos import Grupo
+
+    def hoja(archivo, pagina, copia):
+        return Pagina(archivo=archivo, pagina=pagina, hash=archivo, copia=copia, propio=True, tipo_cmp=1,
+                      numero="0012-00042518")
+    # 2 hojas del ORIGINAL seguidas: una sola copia
+    g = Grupo("0012-00042518", copias=[hoja("a.pdf", 0, "ORIGINAL"), hoja("a.pdf", 1, "ORIGINAL"),
+                                        hoja("a.pdf", 2, "DUPLICADO")])
+    separar_repetidas(g)
+    assert len(g.copias) == 3 and not g.repetidas and not g.observaciones
+    # el mismo ORIGINAL de 2 hojas otra vez, en otro archivo: va a repetidas entero
+    g = Grupo("0012-00042518", copias=[hoja("a.pdf", 0, "ORIGINAL"), hoja("a.pdf", 1, "ORIGINAL"),
+                                        hoja("b.pdf", 0, "ORIGINAL"), hoja("b.pdf", 1, "ORIGINAL")])
+    separar_repetidas(g)
+    assert [(p.archivo, p.pagina) for p in g.repetidas] == [("b.pdf", 0), ("b.pdf", 1)]
+    assert len(g.copias) == 2 and "Facturas repetidas" in g.observaciones[0]
+    # el mismo PDF dos veces (otro nombre, mismo escaneo): factura y documentos repetidos
+    from clasificador.modelos import Documento
+    f1, f2 = hoja("t.pdf", 0, "ORIGINAL"), hoja("t2.pdf", 0, "ORIGINAL")
+    f2.hash = f1.hash
+    oc1 = Pagina(archivo="t.pdf", pagina=1, hash=f1.hash, tipo="orden_compra_corporacion", numero_propio="STX 1")
+    oc2 = Pagina(archivo="t2.pdf", pagina=1, hash=f1.hash, tipo="orden_compra_corporacion", numero_propio="STX 1")
+    r = Pagina(archivo="b.pdf", pagina=0, hash="otro", tipo="remito_propio", numero_propio="0015-00000001")
+    g = Grupo("0012-00042518", copias=[f1, f2], documentos=[Documento([oc1]), Documento([r]), Documento([oc2])])
+    separar_repetidas(g)
+    assert len(g.copias) == 1 and [d.paginas[0] for d in g.documentos] == [oc1, r]
+    assert g.repetidas == [f2, oc2]
+    # sin leyenda no se adivina
+    g = Grupo("0012-00042518", copias=[hoja("a.pdf", 0, None), hoja("b.pdf", 0, None)])
+    separar_repetidas(g)
+    assert len(g.copias) == 2 and not g.repetidas

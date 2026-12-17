@@ -114,6 +114,7 @@ class Grupo:
     sin_factura: bool = False       # nota cuya factura no está en este lote ni en las tandas anteriores
     diferencias: list[str] = field(default_factory=list)  # para la columna "diferencias" del índice
     agregado_a: Optional[tuple] = None  # (tanda, ruta): ya estaba en otra tanda y lo nuevo se agregó a ese PDF
+    repetidas: list[Pagina] = field(default_factory=list)  # copias escaneadas de más (van a «Facturas repetidas»)
 
     @property
     def factura(self) -> Pagina:

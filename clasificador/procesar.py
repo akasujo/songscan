@@ -25,7 +25,7 @@ MANIFIESTO = ".manifiesto.json"
 # Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
 # 2: facturas sin problemas en Día / Cliente (antes "Con documentos" / "Sin documentos").
 # 5: facturas de todas las tandas juntas en «Facturas por día» / Día / Cliente.
-VERSION_SALIDA = 5
+VERSION_SALIDA = 6  # 6: «Facturas repetidas» en cada tanda
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -123,7 +123,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     rutas = exportar(res, entrada, destino)
     # Solo lo de esta tanda (una factura escaneada otra vez apunta al PDF de la tanda anterior).
     creados = ([rutas["grupos"][id(g)] for g in res.grupos if not g.agregado_a and id(g) in rutas["grupos"]]
-               + list(set(rutas["documentos"].values())))
+               + list(set(rutas["documentos"].values())) + rutas.get("repetidas", []))
     creados.append(escribir_indice(res, rutas, destino))
     agregados.registrar_dueña(salida, lote, res, rutas, {g.numero: fila_grupo(g, rutas["grupos"].get(id(g)), destino)
                                                          for g in res.grupos}, aviso)

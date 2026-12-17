@@ -122,7 +122,14 @@
      tandas, igual que los pilones por día de la oficina: una factura de un reclamo queda en su día,
      junto con las demás de ese día, y no separada en la carpeta del reclamo.
    - En la carpeta de cada tanda quedan el índice, el log, `Otros` (lo que hay que revisar, con el
-     LEEME) y `NC sin factura`.
+     LEEME), `NC sin factura` y `Facturas repetidas`.
+   - **Facturas repetidas:** la tanda se procesa igual aunque traiga facturas ya escaneadas. Si una factura
+     ya estaba en otra tanda, o se escaneó dos veces en la misma (dos ORIGINAL, o el mismo PDF dos veces),
+     el PDF bueno queda en `Facturas por día` sin hojas repetidas, y lo escaneado de más va a la carpeta
+     **`Facturas repetidas`** de la tanda, para revisarlo o tirarlo. En la ventana esas facturas se ven
+     en gris y el índice dice dónde estaba la anterior. Si lo nuevo trae algo que la anterior no tenía
+     (un remito, una orden de compra), se le agrega al PDF bueno. Una factura de 2 hojas (las dos dicen
+     ORIGINAL) no se toma como repetida.
    - El PDF de cada factura lleva el número como nombre. Si tiene documentos (parte, remito, RECADV, nota de
      crédito) van en el mismo PDF, después de la factura. Una factura sola, sin nada más, es lo
      normal para muchos clientes y no se marca como problema.

@@ -506,6 +506,7 @@ class App(*Base):
         self.tabla.tag_configure("Con documentos", background="white")
         self.tabla.tag_configure("Nota sola", background=AZUL_CLARO)
         self.tabla.tag_configure("Con diferencias", background=VIOLETA_CLARO)
+        self.tabla.tag_configure("Repetida", background="#eceff1", foreground="#546e7a")
         sy = ctk.CTkScrollbar(marco, command=self.tabla.yview)
         sx = ctk.CTkScrollbar(marco, orientation="horizontal", command=self.tabla.xview)
         self.tabla.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
@@ -860,7 +861,9 @@ class App(*Base):
                             and (not texto or texto in " ".join(f.values()).lower())]
         for i, f in enumerate(self.filas_vista):
             self.tabla.insert("", "end", iid=str(i), values=[f.get(c, "") for c, _, _ in COLUMNAS],
-                              tags=("Con diferencias" if f.get("diferencias") and _clase(f) != "Con problemas"
+                              tags=("Repetida" if "Facturas repetidas" in f.get("motivo", "")
+                                    and _clase(f) != "Con problemas"
+                                    else "Con diferencias" if f.get("diferencias") and _clase(f) != "Con problemas"
                                     else _clase(f),))
         self.lbl_filtro.configure(text=f"{len(self.filas_vista)} de {len(t.filas)}" if t.filas else "")
         if not t.filas:

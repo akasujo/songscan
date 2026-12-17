@@ -11,6 +11,7 @@ from .modelos import Documento, Grupo, Pagina
 OTROS = "Otros"
 POR_DIA = "Facturas por día"  # en la carpeta de salida, para todas las tandas juntas
 NOTAS_SIN_FACTURA = "NC sin factura"
+REPETIDAS = "Facturas repetidas"  # dentro de la tanda: lo escaneado de más, para revisar o tirar
 SIN_FECHA = "Sin fecha"
 SIN_CLIENTE = "Sin cliente"
 _PROHIBIDOS = '<>:"/\\|?*'
@@ -78,16 +79,76 @@ def paginas_de_grupo(g: Grupo) -> list[Pagina]:
     return out
 
 
+def separar_repetidas(g: Grupo) -> None:
+    """La misma factura escaneada dos veces en la tanda (dos ORIGINAL, dos DUPLICADO): la copia de más sale
+    del PDF de la factura y va a «Facturas repetidas». Si no se sabe qué copia es, no se adivina: queda."""
+    # Una copia puede tener varias hojas (factura de 2 páginas, las dos dicen ORIGINAL): las hojas seguidas
+    # del mismo PDF con la misma leyenda son una sola copia.
+    tramos: list[list[Pagina]] = []
+    for p in g.copias:
+        q = tramos[-1][-1] if tramos else None
+        if q and q.copia == p.copia and q.archivo == p.archivo and p.pagina == q.pagina + 1:
+            tramos[-1].append(p)
+        else:
+            tramos.append([p])
+    hojas_vistas: set[tuple[str, int]] = set()  # (hash, página): la misma hoja del mismo escaneo
+    vistas: set[str] = set()
+    quedan = []
+    for tramo in tramos:
+        copia = tramo[0].copia
+        identica = all((p.hash, p.pagina) in hojas_vistas for p in tramo)
+        if identica or (copia and copia in vistas):
+            g.repetidas.extend(tramo)
+        else:
+            quedan.extend(tramo)
+            if copia:
+                vistas.add(copia)
+        hojas_vistas.update((p.hash, p.pagina) for p in tramo)
+    # Documentos repetidos: las mismas hojas, o el mismo documento con el mismo número (otro escaneo).
+    docs_quedan, docs_vistos, docs_rep = [], set(), 0
+    for d in g.documentos:
+        clave = (d.paginas[0].tipo, d.paginas[0].numero_propio) if d.paginas[0].numero_propio else None
+        if all((p.hash, p.pagina) in hojas_vistas for p in d.paginas) or (clave and clave in docs_vistos):
+            g.repetidas.extend(d.paginas)
+            docs_rep += 1
+        else:
+            docs_quedan.append(d)
+            if clave:
+                docs_vistos.add(clave)
+        hojas_vistas.update((p.hash, p.pagina) for p in d.paginas)
+    if g.repetidas:
+        copias_rep = len(g.copias) - len(quedan)
+        g.copias, g.documentos = quedan, docs_quedan
+        partes = []
+        if copias_rep:
+            partes.append("la factura")
+        if docs_rep:
+            partes.append(f"{docs_rep} documento(s)")
+        g.observaciones.append(f"Se escaneó más de una vez ({' y '.join(partes)}): lo repetido quedó en "
+                               f"«{REPETIDAS}».")
+
+
 def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
     """Escribe los PDF (`salida` es la carpeta de la tanda). Devuelve {id: ruta} para el índice y la lista de archivos creados."""
     usados: set[str] = set()
     rutas_grupo: dict[int, Path] = {}
     rutas_doc: dict[int, Path] = {}
+    rutas_rep: list[Path] = []
     for g in res.grupos:
         if g.agregado_a:  # ya estaba en otra tanda: sus hojas nuevas se agregaron a ese PDF
             dueña, ruta = g.agregado_a
             rutas_grupo[id(g)] = salida.parent / dueña / ruta
+            # Lo escaneado ahora queda también en «Facturas repetidas» de esta tanda, para tenerlo a mano.
+            destino = nombre_libre(salida / REPETIDAS, g.numero, usados=usados)
+            combinar(paginas_de_grupo(g), lote, destino)
+            rutas_rep.append(destino)
+            g.observaciones.append(f"La copia de este escaneo quedó en «{REPETIDAS}».")
             continue
+        separar_repetidas(g)
+        if g.repetidas:
+            destino = nombre_libre(salida / REPETIDAS, g.numero, usados=usados)
+            combinar(g.repetidas, lote, destino)
+            rutas_rep.append(destino)
         rel = carpeta_grupo(g)
         carpeta = (salida.parent if rel.parts[0] == POR_DIA else salida) / rel
         destino = nombre_libre(carpeta, g.numero, usados=usados)
@@ -104,4 +165,4 @@ def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
             combinar(paginas, lote, destino)
             for d in ds:
                 rutas_doc[id(d)] = destino
-    return {"grupos": rutas_grupo, "documentos": rutas_doc}
+    return {"grupos": rutas_grupo, "documentos": rutas_doc, "repetidas": rutas_rep}
