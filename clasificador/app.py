@@ -446,11 +446,12 @@ class App(*Base):
                 riel.pack(fill="x", padx=16, pady=(4, 10))
             else:
                 riel.pack(side="left", padx=(16, 0))
-            for e in self.empresas.values():
+            for i, e in enumerate(self.empresas.values()):
+                riel.grid_columnconfigure(i, weight=1, uniform="empresa")
                 b = ctk.CTkButton(riel, text=e.nombre, width=96 if not lateral else 10, height=_t(36),
                                   corner_radius=RADIO - 5, fg_color="transparent", hover_color=BORDE,
                                   font=(FUENTE, _t(13), "bold"), command=lambda x=e: self._cambiar_empresa(x))
-                b.pack(side="left", padx=3, pady=3, fill="x" if lateral else None, expand=lateral)
+                b.grid(row=0, column=i, sticky="nsew", padx=3, pady=3)  # misma altura y ancho las dos
                 self.pestanas[e.clave] = b
             self._pintar_pestanas()
 
@@ -498,26 +499,41 @@ class App(*Base):
             izq.pack_propagate(False)
         pad = 16 if lateral else 0
 
-        self.zona = ctk.CTkFrame(izq, fg_color=VERDE_CLARO, border_width=1, border_color=VERDE_BORDE,
-                                 corner_radius=RADIO)
-        self.zona.pack(fill="x", padx=pad, pady=(0, 4))
-        if not lateral:  # en «Cálido» se suelta en cualquier parte de la ventana: sin cartel
+        if lateral:
+            # «Cálido»: sin recuadro (con las esquinas redondeadas y la escala de Windows se veía cortado);
+            # se suelta en cualquier parte de la ventana.
+            self.zona = ctk.CTkFrame(izq, fg_color="transparent", corner_radius=RADIO, border_width=0)
+            self.zona.pack(fill="x", padx=pad, pady=(2, 4))
+            self.zona.grid_columnconfigure(1, weight=1)
+            self._boton(self.zona, "+  Nueva tanda", self._elegir_archivos, primario=True, ancho=10, alto=40).grid(
+                row=0, column=0, columnspan=3, sticky="ew", padx=4, pady=(4, 8))
+            ctk.CTkLabel(self.zona, text="Tanda", font=(FUENTE, _t(12)), text_color=GRIS).grid(
+                row=1, column=0, sticky="w", padx=(6, 6), pady=(0, 4))
+            ctk.CTkEntry(self.zona, textvariable=self.nombre_tanda, font=(FUENTE, _t(12)), height=_t(32), width=60,
+                         corner_radius=8, border_width=1, border_color=BORDE, fg_color=BLANCO,
+                         text_color=TEXTO).grid(row=1, column=1, sticky="ew", pady=(0, 4))
+            self._boton(self.zona, "Carpeta", self._elegir_carpeta_tanda, ancho=70, alto=32, chico=True,
+                        fg_color="transparent", border_width=0, text_color=VERDE).grid(
+                row=1, column=2, sticky="e", padx=(4, 0), pady=(0, 4))
+        else:
+            self.zona = ctk.CTkFrame(izq, fg_color=VERDE_CLARO, border_width=1, border_color=VERDE_BORDE,
+                                     corner_radius=RADIO)
+            self.zona.pack(fill="x", padx=pad, pady=(0, 4))
             ctk.CTkLabel(self.zona, text=("Arrastrá acá los PDF escaneados" if self.dnd else "Agregá los PDF escaneados"),
                          font=(FUENTE, _t(13), "bold"), text_color=TEXTO, wraplength=230).pack(pady=(14, 8), padx=14)
-        else:
-            ctk.CTkFrame(self.zona, fg_color="transparent", height=4).pack()
-        fila = ctk.CTkFrame(self.zona, fg_color="transparent")
-        fila.pack(fill="x", padx=14)
-        ctk.CTkLabel(fila, text="Tanda:", font=(FUENTE, _t(12)), text_color=GRIS).pack(side="left")
-        ctk.CTkEntry(fila, textvariable=self.nombre_tanda, font=(FUENTE, _t(12)), height=_t(32),
-                     corner_radius=max(8, RADIO - 6), border_width=1, border_color=BORDE, fg_color=BLANCO,
-                     text_color=TEXTO).pack(side="left", fill="x", expand=True, padx=(6, 0))
-        botones = ctk.CTkFrame(self.zona, fg_color="transparent")
-        botones.pack(fill="x", padx=14, pady=(8, 12))
-        self._boton(botones, "+ Nueva tanda" if lateral else "Elegir archivos", self._elegir_archivos, primario=True, ancho=10, alto=36).pack(
-            side="left", fill="x", expand=True, padx=(0, 4))
-        self._boton(botones, "Carpeta", self._elegir_carpeta_tanda, ancho=10, alto=36,
-                    text_color=VERDE, border_color=VERDE_BORDE).pack(side="left", fill="x", expand=True, padx=(4, 0))
+            fila = ctk.CTkFrame(self.zona, fg_color="transparent")
+            fila.pack(fill="x", padx=14)
+            ctk.CTkLabel(fila, text="Tanda:", font=(FUENTE, _t(12)), text_color=GRIS).pack(side="left")
+            ctk.CTkEntry(fila, textvariable=self.nombre_tanda, font=(FUENTE, _t(12)), height=_t(32),
+                         corner_radius=max(8, RADIO - 6), border_width=1, border_color=BORDE, fg_color=BLANCO,
+                         text_color=TEXTO).pack(side="left", fill="x", expand=True, padx=(6, 0))
+            botones = ctk.CTkFrame(self.zona, fg_color="transparent")
+            botones.pack(fill="x", padx=14, pady=(8, 14))
+            botones.grid_columnconfigure((0, 1), weight=1, uniform="zona")
+            self._boton(botones, "Elegir archivos", self._elegir_archivos, primario=True, ancho=10, alto=36).grid(
+                row=0, column=0, sticky="ew", padx=(0, 4))
+            self._boton(botones, "Carpeta", self._elegir_carpeta_tanda, ancho=10, alto=36,
+                        text_color=VERDE, border_color=VERDE_BORDE).grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         cab_t = ctk.CTkFrame(izq, fg_color="transparent")
         cab_t.pack(fill="x", padx=pad + 2, pady=(14, 2))
@@ -2086,8 +2102,12 @@ class App(*Base):
 
     # ================= agregar archivos =================
     def _resaltar_zona(self, si: bool) -> None:
-        self.zona.configure(border_color=VERDE if si else VERDE_BORDE, border_width=2 if si else 1,
-                            fg_color=SELECCION if si else VERDE_CLARO)
+        if LATERAL_ARMADO:  # sin recuadro: solo se marca mientras se arrastra
+            self.zona.configure(border_color=VERDE, border_width=2 if si else 0,
+                                fg_color=SELECCION if si else "transparent")
+        else:
+            self.zona.configure(border_color=VERDE if si else VERDE_BORDE, border_width=2 if si else 1,
+                                fg_color=SELECCION if si else VERDE_CLARO)
 
     def _soltar(self, evento) -> None:
         self._resaltar_zona(False)

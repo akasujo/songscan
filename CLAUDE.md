@@ -203,3 +203,5 @@ invalidar la caché.
   (`_armar_banner`, `_pintar_banner`: hoja, facturas encontradas, tiempo que falta, Detener) y «Para mirar»
   (`_pintar_para_mirar`: hasta 2 casos, 1 en pantallas bajas, con Corregir y Ver PDF). Pantalla baja o angosta
   (`_bajo`, `_angosto`): tarjetas de números en una línea y columnas más finas. Sin emojis en los botones.
+  1.13.1: en «Cálido» la zona de carga no tiene recuadro (con la escala de Windows las esquinas se veían cortadas):
+  botón «Nueva tanda» a lo ancho y abajo «Tanda» + nombre + «Carpeta»; las pestañas Song/CALS van en grilla pareja.
