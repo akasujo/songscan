@@ -184,8 +184,13 @@ Arriba, debajo del encabezado, hay dos pestañas: **Song** y **CALS**. Cada una 
   cambiarlas: entrar a la pestaña CALS y tocar **⚙ Carpetas**. No pueden ser las mismas que las de Song.
 - Las dos se vigilan siempre: si llegan escaneos de Song mientras estás mirando CALS, se procesan solos
   igual (la pestaña muestra ⏳ mientras procesa). Se procesa una tanda a la vez.
-- Una factura de CALS escaneada en la carpeta de Song (o al revés) va a **Otros** como "factura de otro
-  emisor": hay que pasarla a la carpeta de la otra empresa.
+- **PDF mezclado (hojas de Song y de CALS):** se ordena igual. Al procesarlo, las hojas de la otra empresa
+  (su factura y los documentos que la acompañan) se **copian** a la carpeta de escaneos de esa empresa, en una
+  tanda «<tanda> (desde Song)» o «(desde CALS)», y se procesan solas en su pestaña. El escaneo original no se
+  toca. El LEEME y el log de la tanda dicen qué hojas se pasaron. Los documentos van con la factura que
+  indican (0007-… es de CALS; 0012-/0013-… de Song) y, si no indican ninguna, con la factura escaneada antes.
+- La empresa de cada factura se sabe por el QR. Si una factura de la otra empresa no tiene el QR legible,
+  no se adivina: va a **Otros** y hay que pasarla a mano a la carpeta de la otra empresa.
 - `procesar.bat` y la tarea nocturna procesan solo Song. Para CALS por consola:
   `python -m clasificador --empresa cals procesar --madre C:/Escaneos_CALS --salida C:/Escaneos_Salida_CALS`.
 

@@ -19,7 +19,7 @@ from .config import Config
 from .escaneo import Cache, Detenido, Entrada, analizar_entradas, listar
 from .exportar import POR_DIA, exportar
 from .reportar import escribir_indice, escribir_leeme, escribir_log, fila_grupo
-from . import agregados, correcciones
+from . import agregados, correcciones, empresas
 
 MANIFIESTO = ".manifiesto.json"
 # Subir cuando cambia cómo se arman las carpetas de salida: las tandas ya procesadas se rehacen solas.
@@ -57,14 +57,63 @@ def _limpiar_salida_anterior(destino: Path, manifiesto: dict) -> None:
                     sub.rmdir()
 
 
+def otras_empresas_de(cfg: Config) -> list:
+    """Las otras empresas del config.yaml con carpeta de escaneos configurada (la ventana pasa las suyas)."""
+    from .config import cargar_config, nombres_empresas
+    otras = []
+    for clave, nombre in nombres_empresas().items():
+        if clave == cfg.empresa:
+            continue
+        try:
+            o = cargar_config(empresa=clave)
+        except Exception:
+            continue
+        otras.append(empresas.Otra(clave, nombre, o.cuit_emisor, o.puntos_de_venta, o.carpeta_madre))
+    return otras
+
+
+def _pasar_a_otras_empresas(paginas, entradas, cfg: Config, lote: str, otras, aviso) -> tuple[list, list[str]]:
+    """Las hojas de otra empresa (Song ↔ CALS) se copian a su carpeta de escaneos y salen de esta tanda."""
+    otras = otras_empresas_de(cfg) if otras is None else otras
+    sep = empresas.separar(paginas, cfg.puntos_de_venta, otras)
+    if not sep.de_otras:
+        return paginas, []
+    origenes = {e.rel: e.ruta for e in entradas}
+    quedan, avisos = list(sep.propias), []
+    for o in otras:
+        hojas = sep.de_otras.get(o.clave)
+        if not hojas:
+            continue
+        destino = o.madre / empresas.nombre_tanda(lote, cfg.nombre_empresa)
+        try:
+            archivos = empresas.copiar_hojas(hojas, origenes, destino)
+        except Exception as e:  # no se pudo copiar: esas hojas siguen acá (van a Otros con su motivo)
+            msg = f"No se pudieron copiar {len(hojas)} hojas de {o.nombre} a su carpeta ({destino}): {e}"
+            aviso("  " + msg)
+            avisos.append(msg)
+            quedan.extend(hojas)
+            continue
+        msg = (f"{len(hojas)} hoja{'s' if len(hojas) != 1 else ''} de {o.nombre} "
+               f"({', '.join(a.name for a in archivos)}) se copiaron a la carpeta de escaneos de {o.nombre}, "
+               f"tanda «{destino.name}»: se ven y se procesan en la pestaña {o.nombre}.")
+        aviso("  " + msg)
+        avisos.append(msg)
+    orden = {id(p): i for i, p in enumerate(paginas)}
+    return sorted(quedan, key=lambda p: orden[id(p)]), avisos
+
+
 def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False,
                   aviso: Callable[[str], None] = print,
                   progreso: Callable[[int, int], None] | None = None,
                   entradas: list[Entrada] | None = None, nombre: str | None = None,
                   espera_min: float = 0, memo: dict | None = None,
                   detener: Callable[[], bool] | None = None,
-                  al_leer: Callable | None = None) -> tuple[Resultado | None, Path]:
+                  al_leer: Callable | None = None,
+                  otras_empresas: list | None = None) -> tuple[Resultado | None, Path]:
     """Procesa un lote.
+
+    `otras_empresas` (empresas.Otra, con su carpeta de escaneos): las hojas de esas empresas que vengan en
+    el lote se copian a su carpeta (empresas.py). Sin indicarlo, las del config.yaml que tengan carpeta_madre.
 
     Normalmente el lote es la carpeta `entrada` entera. Para los lotes por día, `entradas` trae los
     archivos de ese día (sueltos en `entrada`, la carpeta madre) y `nombre` el nombre del lote.
@@ -109,8 +158,10 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     datos_corr = correcciones.leer(salida)
     if correcciones.aplicar(paginas, datos_corr):
         aviso("  Se aplicaron correcciones hechas a mano.")
+    paginas, pasadas = _pasar_a_otras_empresas(paginas, entradas, cfg, lote, otras_empresas, aviso)
     tipos = cargar_catalogo(cfg.catalogo, cfg.frases_emisor)
     res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
+    res.observaciones.extend(pasadas)
     if firma_tango:
         aviso(f"Cuenta corriente de Tango: {firma_tango.split('|')[0]} ({len(facturas_tango)} facturas)")
     directorio = Directorio(salida)
@@ -141,6 +192,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     resumen = resumir(res)
     extra = [f"Entrada: {entrada}" + ("" if lote == entrada.name else f" (archivos sueltos del lote {lote})"), f"Archivos: {len(entradas)} ({len(paginas)} páginas)",
              *(f"Ya escaneado en la tanda \"{registro[e.hash]}\" (se procesó igual): {e.rel}" for e in duplicados),
+             *pasadas,
              *resumen, f"Tiempo: {time.time() - t0:.0f} s"]
     creados.append(escribir_log(paginas, res, rutas, destino, extra))
 

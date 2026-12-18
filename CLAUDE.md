@@ -182,3 +182,10 @@ invalidar la caché.
   vigilan las dos; lo de la pestaña oculta no se dibuja (`_se_ve`). Una tanda a la vez (`emp_trabajo`).
   Carpetas de CALS en preferencias.json («empresas»), por defecto `<carpeta de Song>_CALS`; no pueden
   coincidir con las de Song. CLI: `--empresa cals`. Probado con 8 facturas reales de CALS del 19/11.
+- PDF con hojas de Song y de CALS (`clasificador/empresas.py`, `procesar._pasar_a_otras_empresas`, antes de
+  agrupar): la factura de la otra empresa se reconoce por el aviso «QR de ARCA de otro emisor (CUIT …)» (sin
+  campo nuevo ni reanálisis); sus documentos van por la factura que indican (número de la tanda, punto de venta
+  de la otra empresa, o el nuestro solo si estaba escrito en `ref_crudo`) y, si no, por orden de escaneo. Esas
+  hojas se COPIAN (`copiar_hojas`, «x - hojas 8-10, 15.pdf», no se reescribe si ya existe, fecha del original)
+  a `<madre de la otra>/<tanda> (desde Song)` y salen de la tanda (observación en LEEME y log). Sin QR legible,
+  Otros como antes. La ventana pasa las carpetas de las pestañas (`otras_empresas`); por consola, las del config.

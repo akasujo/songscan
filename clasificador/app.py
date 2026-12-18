@@ -36,6 +36,7 @@ from . import __version__, correcciones, reclamos, resumen, tango
 from .buscar import coincide
 from .clientes import Directorio
 from .en_vivo import Vista
+from .empresas import Otra
 from .config import RAIZ, cargar_config, nombres_empresas
 from .exportar import nombre_libre
 from .escaneo import Detenido, listar
@@ -784,11 +785,13 @@ class App(*Base):
         self._estado(f"⏳  Procesando «{nombre}»…")
         if self._se_ve() and self.seleccion in (None, nombre) and not self.vista_busqueda.winfo_ismapped():
             self._mostrar_tanda(nombre)  # así se ven aparecer las facturas a medida que se leen
-        threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos, e.salida, e.cfg),
+        otras = [Otra(o.clave, o.nombre, o.cfg.cuit_emisor, o.cfg.puntos_de_venta, o.madre)
+                 for o in self.empresas.values() if o is not e]  # hojas de la otra empresa: a su carpeta
+        threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos, e.salida, e.cfg, otras),
                          daemon=True).start()
 
     def _trabajo(self, nombre: str, ruta: Path, forzar: bool, archivos: list[str] | None,
-                 salida: Path, cfg) -> None:
+                 salida: Path, cfg, otras: list | None = None) -> None:
         m = self.mensajes
         aviso = lambda txt: m.put(("log", txt))  # noqa: E731
         try:
@@ -801,7 +804,8 @@ class App(*Base):
                 res, _ = procesar_lote(ruta, salida, cfg, forzar=forzar, aviso=aviso,
                                        progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))),
                                        detener=self._detener.is_set,
-                                       al_leer=lambda p: m.put(("hoja", (nombre, p))), **extra)
+                                       al_leer=lambda p: m.put(("hoja", (nombre, p))), otras_empresas=otras,
+                                       **extra)
                 if res:
                     try:  # el resumen mensual queda siempre al día (nunca frena el procesamiento)
                         resumen.escribir(salida)
