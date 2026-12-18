@@ -189,3 +189,7 @@ invalidar la caché.
   hojas se COPIAN (`copiar_hojas`, «x - hojas 8-10, 15.pdf», no se reescribe si ya existe, fecha del original)
   a `<madre de la otra>/<tanda> (desde Song)` y salen de la tanda (observación en LEEME y log). Sin QR legible,
   Otros como antes. La ventana pasa las carpetas de las pestañas (`otras_empresas`); por consola, las del config.
+- Estilo de la ventana (1.12, pedido «más moderna y linda»): encabezado blanco con logo, paleta en las constantes de
+  `app.py` (TEXTO, BORDE, acento VERDE, estados suaves), superficies blancas con borde fino y esquinas de 10-16,
+  pestañas de empresa con subrayado, tarjetas de números blancas con un punto de color (la elegida se pinta),
+  tabla más aireada sin borde del tema. «Sin documentos» ya no pinta la fila de amarillo (es lo normal).
