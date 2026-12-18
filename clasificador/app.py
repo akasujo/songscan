@@ -24,6 +24,7 @@ import threading
 import time
 import traceback
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -35,7 +36,7 @@ from . import __version__, correcciones, reclamos, resumen, tango
 from .buscar import coincide
 from .clientes import Directorio
 from .en_vivo import Vista
-from .config import RAIZ, cargar_config
+from .config import RAIZ, cargar_config, nombres_empresas
 from .exportar import nombre_libre
 from .escaneo import Detenido, listar
 from .lotes import Candado, YaEnProceso, dia_de_escaneo, nombre_lote_dia
@@ -197,7 +198,45 @@ def _dentro(ruta: Path, carpeta: Path) -> bool:
 Base = (ctk.CTk, TkinterDnD.DnDWrapper) if TkinterDnD else (ctk.CTk,)
 
 
+class Empresa:
+    """Lo de cada pestaña (Song, CALS): su configuración, sus carpetas y sus tandas. Las dos se vigilan
+    siempre (lo de Song se sigue procesando solo aunque se esté mirando CALS); se procesa una tanda a la vez."""
+
+    def __init__(self, clave: str, nombre: str, cfg, madre: Path, salida: Path):
+        self.clave, self.nombre, self.cfg, self.madre, self.salida = clave, nombre, cfg, madre, salida
+        self.tandas: dict[str, Tanda] = {}
+        self.tarjetas: dict[str, dict] = {}   # solo la empresa que se ve tiene tarjetas dibujadas
+        self.cola_tandas: list[tuple[str, bool]] = []
+        self.seleccion: str | None = None
+        self.indices: dict = {}
+        self.firma_tango = "sin revisar"
+
+
+def _de_empresa(campo: str, atributo: str | None = None) -> property:
+    """self.tandas, self.salida, etc. son los de la empresa con la que se está trabajando (self.emp).
+    En un hilo aparte (copiar archivos, «Enseñar documentos»), los de la empresa con la que arrancó ese
+    hilo, o los de la pestaña a la vista: nunca cambian a mitad de camino por lo que haga la ventana."""
+    atributo = atributo or campo
+
+    def _emp(self):
+        if threading.current_thread() is threading.main_thread():
+            return self.emp
+        return getattr(self._hilo, "emp", None) or self.visible
+    return property(lambda self: getattr(_emp(self), atributo),
+                    lambda self, v: setattr(_emp(self), atributo, v))
+
+
 class App(*Base):
+    cfg = _de_empresa("cfg")
+    madre = _de_empresa("madre")
+    salida = _de_empresa("salida")
+    tandas = _de_empresa("tandas")
+    tarjetas = _de_empresa("tarjetas")
+    cola_tandas = _de_empresa("cola_tandas")
+    seleccion = _de_empresa("seleccion")
+    _indices = _de_empresa("_indices", "indices")
+    _firma_tango = _de_empresa("_firma_tango", "firma_tango")
+
     def __init__(self):
         super().__init__(fg_color=FONDO)
         self.dnd = False
@@ -207,31 +246,44 @@ class App(*Base):
                 self.dnd = True
             except Exception:
                 pass
-        self.cfg = cargar_config()
         pref = _leer_json(PREFERENCIAS)
-        self.madre = Path(pref.get("madre") or self.cfg.carpeta_madre or "C:/Escaneos")
-        self.salida = Path(pref.get("salida") or self.cfg.carpeta_salida or "C:/Escaneos_Salida")
+        self.empresas: dict[str, Empresa] = {}
+        for clave, nombre in nombres_empresas().items():
+            try:
+                cfg = cargar_config(empresa=clave)
+            except Exception as e:  # una empresa mal configurada no impide usar la otra
+                if clave == "song":
+                    raise
+                print(f"No se pudo cargar la empresa {nombre}: {e}")
+                continue
+            p = pref if clave == "song" else (pref.get("empresas") or {}).get(clave) or {}
+            base_m = Path(pref.get("madre") or "C:/Escaneos")
+            base_s = Path(pref.get("salida") or "C:/Escaneos_Salida")
+            madre = Path(p.get("madre") or cfg.carpeta_madre or (base_m.parent / f"{base_m.name}_{nombre}"))
+            salida = Path(p.get("salida") or cfg.carpeta_salida or (base_s.parent / f"{base_s.name}_{nombre}"))
+            self.empresas[clave] = Empresa(clave, nombre, cfg, madre, salida)
+        self.visible = self.emp = self.empresas["song"]
+        self._hilo = threading.local()
+        self.emp_trabajo: Empresa | None = None  # la empresa de la tanda que se está procesando
         self.auto = ctk.BooleanVar(value=pref.get("auto", True))
         self.nombre_tanda = ctk.StringVar(value=date.today().isoformat())
         self.filtro = ctk.StringVar(value="Todas")
         self.buscar = ctk.StringVar()
-        self.tandas: dict[str, Tanda] = {}
-        self.tarjetas: dict[str, dict] = {}
-        self.seleccion: str | None = None
-        self.cola_tandas: list[tuple[str, bool]] = []
         self.trabajando: str | None = None
         self._detener = threading.Event()  # «Detener»: el motor corta entre hoja y hoja
         self.mensajes: queue.Queue = queue.Queue()
         self.orden = ("fecha", False)  # por día y después por cliente
         self.filas_vista: list[dict] = []
-        self._indices: dict[str, tuple[float, list[dict]]] = {}  # tanda -> (fecha del índice, filas)
         self._busqueda_pendiente = None
 
-        for carpeta in (self.madre, self.salida):
-            try:
-                carpeta.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass
+        for e in self.empresas.values():
+            for carpeta in (e.madre, e.salida):
+                if e.clave != "song" and not carpeta.exists():
+                    continue  # la de CALS se crea al usarla (no llenar el disco de carpetas vacías)
+                try:
+                    carpeta.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    pass
 
         self.title(f"{TITULO} — versión {__version__}")
         if icono().exists():  # customtkinter pone su ícono un rato después de abrir: se reemplaza luego
@@ -354,6 +406,19 @@ class App(*Base):
         self.caja_global.bind("<KeyRelease>", self._tecla_global)
         self.caja_global.bind("<Escape>", lambda e: self._cerrar_busqueda())
 
+        # --- pestañas de empresa (Song / CALS) ---
+        self.pestanas: dict[str, ctk.CTkButton] = {}
+        if len(self.empresas) > 1:
+            barra_emp = ctk.CTkFrame(self, fg_color=VERDE, corner_radius=0, height=38)
+            barra_emp.pack(fill="x")
+            barra_emp.pack_propagate(False)
+            for e in self.empresas.values():
+                b = ctk.CTkButton(barra_emp, text=e.nombre, width=120, height=30, corner_radius=8,
+                                  font=(FUENTE, 13, "bold"), command=lambda x=e: self._cambiar_empresa(x))
+                b.pack(side="left", padx=(14 if not self.pestanas else 0, 6), pady=(8, 0))
+                self.pestanas[e.clave] = b
+            self._pintar_pestanas()
+
         cuerpo = ctk.CTkFrame(self, fg_color="transparent")
         cuerpo.pack(fill="both", expand=True, padx=14, pady=(12, 6))
         cuerpo.grid_columnconfigure(1, weight=1)
@@ -395,7 +460,6 @@ class App(*Base):
         ctk.CTkButton(self.caja_tango, text="Cargar Excel…", width=96, height=28, fg_color="white",
                       text_color=VERDE, border_width=1, border_color=VERDE, hover_color=VERDE_CLARO,
                       command=self._elegir_tango).pack(side="right", padx=8)
-        self._firma_tango = "sin revisar"
         self._mostrar_tango()
 
         cab_t = ctk.CTkFrame(izq, fg_color="transparent")
@@ -535,17 +599,70 @@ class App(*Base):
         self.txt_registro.pack(fill="both", expand=True)
 
     # ================= tandas: vigilancia y estado =================
-    def _vigilar(self) -> None:
+    # ================= empresas (pestañas) =================
+    @contextmanager
+    def _en(self, emp: Empresa | None):
+        """Trabajar un rato con otra empresa (self.tandas, self.salida… pasan a ser los suyos)."""
+        anterior = self.emp
+        self.emp = emp or anterior
         try:
-            self._revisar_tango()
-            self._revisar_tandas()
-        except Exception as e:  # la vigilancia no debe cortarse nunca
-            self._registro(f"Error al revisar la carpeta de escaneos: {e}")
+            yield
+        finally:
+            self.emp = anterior
+
+    def _se_ve(self) -> bool:
+        """Lo que se está tocando es de la pestaña que está a la vista (si no, no se dibuja nada)."""
+        return self.emp is self.visible
+
+    def _pintar_pestanas(self) -> None:
+        for clave, b in self.pestanas.items():
+            e = self.empresas[clave]
+            activa = e is self.visible
+            ocupada = self.emp_trabajo is e and self.trabajando
+            b.configure(text=e.nombre + ("  ⏳" if ocupada else ""),
+                        fg_color=FONDO if activa else "transparent", text_color=VERDE_OSC if activa else "white",
+                        hover_color=FONDO if activa else VERDE_OSC)
+
+    def _cambiar_empresa(self, e: Empresa) -> None:
+        if e is self.visible:
+            return
+        for w in self.tarjetas.values():  # las tarjetas de la pestaña que se deja
+            w["marco"].destroy()
+        self.tarjetas.clear()
+        self._orden_tarjetas = None
+        self.visible = self.emp = e
+        for carpeta in (e.madre, e.salida):
+            try:
+                carpeta.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+        self._pintar_pestanas()
+        if self.vista_busqueda.winfo_ismapped() and self.caja_global.get():
+            self.caja_global.delete(0, "end")
+        self.vista_busqueda.pack_forget()
+        self._mostrar_tango()
+        self._revisar_tandas()
+        self._mostrar_tanda(self.seleccion if self.seleccion in self.tandas else None)
+        if self.emp_trabajo is not e or not self.trabajando:
+            self.txt_registro.delete("1.0", "end")
+        self._estado(f"Pestaña {e.nombre}: escaneos en {e.madre}  ·  resultados en {e.salida}")
+
+    def _vigilar(self) -> None:
+        for e in list(self.empresas.values()):
+            with self._en(e):
+                try:
+                    if e is self.visible or e.madre.is_dir():
+                        self._revisar_tango()
+                        self._revisar_tandas()
+                except Exception as ex:  # la vigilancia no debe cortarse nunca
+                    if e is self.visible:
+                        self._registro(f"Error al revisar la carpeta de escaneos: {ex}")
         self.after(INTERVALO_MS, self._vigilar)
 
     def _revisar_tandas(self) -> None:
         if not self.madre.is_dir():
-            self._estado(f"⚠  No se encuentra la carpeta de escaneos: {self.madre}. Revisá «Carpetas».")
+            if self._se_ve():
+                self._estado(f"⚠  No se encuentra la carpeta de escaneos: {self.madre}. Revisá «Carpetas».")
             return
         ahora = time.time()
         vistas = set()
@@ -632,13 +749,22 @@ class App(*Base):
         t.estado = "en_cola"
 
     def _arrancar(self) -> None:
-        if self.trabajando or not self.cola_tandas:
+        if self.trabajando:
             return
+        # Primero lo de la pestaña que se ve; después lo de la otra.
+        e = next((x for x in [self.visible, *self.empresas.values()] if x.cola_tandas), None)
+        if e is None:
+            return
+        with self._en(e):
+            self._arrancar_en(e)
+
+    def _arrancar_en(self, e: Empresa) -> None:
         nombre, forzar = self.cola_tandas.pop(0)
         t = self.tandas.get(nombre)
         if t is None:
             return self._arrancar()
-        self.trabajando = nombre
+        self.trabajando, self.emp_trabajo = nombre, e
+        self._pintar_pestanas()
         t.estado, t.progreso, t.intentada, t.mensaje = "procesando", (0, 0), t.firma, ""
         try:
             directorio = Directorio(self.salida)
@@ -648,34 +774,37 @@ class App(*Base):
         self._vivo_cambio = False
         self._dibujar_tandas()
         self._actualizar_cabecera()
-        self.txt_registro.delete("1.0", "end")
+        if self._se_ve():
+            self.txt_registro.delete("1.0", "end")
         self.barra.set(0)
         self._detener.clear()
         self.btn_detener.configure(state="normal", text="⏹  Detener")
         self.btn_detener.pack(side="right", padx=(0, 14))
         self.barra.pack(side="right", padx=14)
         self._estado(f"⏳  Procesando «{nombre}»…")
-        if self.seleccion in (None, nombre) and not self.vista_busqueda.winfo_ismapped():
+        if self._se_ve() and self.seleccion in (None, nombre) and not self.vista_busqueda.winfo_ismapped():
             self._mostrar_tanda(nombre)  # así se ven aparecer las facturas a medida que se leen
-        threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos), daemon=True).start()
+        threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos, e.salida, e.cfg),
+                         daemon=True).start()
 
-    def _trabajo(self, nombre: str, ruta: Path, forzar: bool, archivos: list[str] | None = None) -> None:
+    def _trabajo(self, nombre: str, ruta: Path, forzar: bool, archivos: list[str] | None,
+                 salida: Path, cfg) -> None:
         m = self.mensajes
         aviso = lambda txt: m.put(("log", txt))  # noqa: E731
         try:
-            with Candado(self.salida):  # ni la tarea nocturna ni otra PC procesan al mismo tiempo
+            with Candado(salida):  # ni la tarea nocturna ni otra PC procesan al mismo tiempo
                 extra = {}
                 if archivos is not None:  # tanda del día: los PDF sueltos de ese día
                     nombres = set(archivos)
                     extra = {"nombre": nombre, "entradas": [e for e in listar(ruta, recursivo=False, aviso=aviso)
                                                             if e.rel in nombres]}
-                res, _ = procesar_lote(ruta, self.salida, self.cfg, forzar=forzar, aviso=aviso,
+                res, _ = procesar_lote(ruta, salida, cfg, forzar=forzar, aviso=aviso,
                                        progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))),
                                        detener=self._detener.is_set,
                                        al_leer=lambda p: m.put(("hoja", (nombre, p))), **extra)
                 if res:
                     try:  # el resumen mensual queda siempre al día (nunca frena el procesamiento)
-                        resumen.escribir(self.salida)
+                        resumen.escribir(salida)
                     except Exception as e:
                         aviso(f"No se pudo actualizar el resumen mensual: {e}")
             m.put(("fin", (nombre, "ok" if res else "nada", "")))
@@ -692,35 +821,43 @@ class App(*Base):
         try:
             while True:
                 tipo, dato = self.mensajes.get_nowait()
-                if tipo == "log":
-                    self._registro(dato)
-                elif tipo == "progreso":
-                    nombre, h, tot = dato
-                    t = self.tandas.get(nombre)
-                    if t:
-                        t.progreso = (h, tot)
-                        self._dibujar_tarjeta(t)
-                    self.barra.set(h / max(tot, 1))
-                    self._estado(f"⏳  Procesando «{nombre}»: página {h} de {tot}")
-                elif tipo == "hoja":
-                    nombre, p = dato
-                    t = self.tandas.get(nombre)
-                    if t and t.vivo and t.estado == "procesando" and t.vivo.agregar(p):
-                        self._vivo_cambio = True
-                elif tipo == "copiado":
-                    self._copiado(*dato)
-                elif tipo == "fin":
-                    self._fin(*dato)
+                if tipo == "copiado":
+                    e, *resto = dato
+                    with self._en(e):
+                        self._copiado(*resto)
+                    continue
+                with self._en(self.emp_trabajo):  # lo demás viene de la tanda que se está procesando
+                    self._mensaje_proceso(tipo, dato)
         except queue.Empty:
             pass
         if getattr(self, "_vivo_cambio", False) and time.time() - getattr(self, "_vivo_dibujo", 0) > 0.6:
             self._vivo_cambio, self._vivo_dibujo = False, time.time()  # a lo sumo ~2 veces por segundo
-            t = self.tandas.get(self.trabajando or "")
-            if t and t.vivo:
-                t.filas = t.vivo.filas()
-                if self.seleccion == t.nombre and not self.vista_busqueda.winfo_ismapped():
-                    self._refrescar_vivo(t)
+            with self._en(self.emp_trabajo):
+                t = self.tandas.get(self.trabajando or "")
+                if t and t.vivo:
+                    t.filas = t.vivo.filas()
+                    if self._se_ve() and self.seleccion == t.nombre and not self.vista_busqueda.winfo_ismapped():
+                        self._refrescar_vivo(t)
         self.after(150, self._revisar_mensajes)
+
+    def _mensaje_proceso(self, tipo: str, dato) -> None:
+        if tipo == "log":
+            self._registro(dato)
+        elif tipo == "progreso":
+            nombre, h, tot = dato
+            t = self.tandas.get(nombre)
+            if t:
+                t.progreso = (h, tot)
+                self._dibujar_tarjeta(t)
+            self.barra.set(h / max(tot, 1))
+            self._estado(f"⏳  Procesando «{nombre}»: página {h} de {tot}")
+        elif tipo == "hoja":
+            nombre, p = dato
+            t = self.tandas.get(nombre)
+            if t and t.vivo and t.estado == "procesando" and t.vivo.agregar(p):
+                self._vivo_cambio = True
+        elif tipo == "fin":
+            self._fin(*dato)
 
     def _refrescar_vivo(self, t: Tanda) -> None:
         """Actualiza los números y la tabla sin perder lo elegido ni lo escrito en el buscador."""
@@ -741,7 +878,8 @@ class App(*Base):
         self.tabla.yview_moveto(y)
 
     def _fin(self, nombre: str, resultado: str, error: str) -> None:
-        self.trabajando = None
+        self.trabajando, self.emp_trabajo = None, None
+        self._pintar_pestanas()
         if nombre in self.tandas:
             t0 = self.tandas[nombre]
             if t0.vivo and resultado == "detenida":
@@ -785,6 +923,8 @@ class App(*Base):
 
     # ================= tarjetas de tandas =================
     def _dibujar_tandas(self) -> None:
+        if not self._se_ve():  # es de la pestaña que no está a la vista
+            return
         for nombre in list(self.tarjetas):
             if nombre not in self.tandas:
                 self.tarjetas.pop(nombre)["marco"].destroy()
@@ -824,6 +964,8 @@ class App(*Base):
         self.tarjetas[t.nombre] = {"marco": marco, "info": info, "insignia": insignia, "barra": barra}
 
     def _dibujar_tarjeta(self, t: Tanda) -> None:
+        if not self._se_ve():  # es de la pestaña que no está a la vista
+            return
         w = self.tarjetas.get(t.nombre)
         if not w:
             return
@@ -847,6 +989,8 @@ class App(*Base):
 
     # ================= resultado de una tanda =================
     def _mostrar_tanda(self, nombre: str | None) -> None:
+        if not self._se_ve():  # es de la pestaña que no está a la vista
+            return
         anterior, self.seleccion = self.seleccion, nombre
         for n in {anterior, nombre} - {None}:
             if n in self.tandas:
@@ -887,11 +1031,13 @@ class App(*Base):
         self._poner(self.txt_problemas, leeme.read_text(encoding="utf-8-sig", errors="replace")
                     if leeme.exists() else ("Sin problemas ni avisos. 👍" if t.filas else ""))
         log = destino / "log.txt"
-        if self.trabajando != nombre:
+        if self.trabajando != nombre or self.emp_trabajo is not self.emp:
             self._poner(self.txt_registro, log.read_text(encoding="utf-8-sig", errors="replace")
                         if log.exists() else "")
 
     def _actualizar_cabecera(self) -> None:
+        if not self._se_ve():  # es de la pestaña que no está a la vista
+            return
         t = self.tandas.get(self.seleccion) if self.seleccion else None
         if t is None:
             return
@@ -914,6 +1060,8 @@ class App(*Base):
         self._llenar_tabla()
 
     def _llenar_tabla(self) -> None:
+        if not self._se_ve():  # es de la pestaña que no está a la vista
+            return
         t = self.tandas.get(self.seleccion) if self.seleccion else None
         self.tabla.delete(*self.tabla.get_children())
         if t is None:
@@ -1598,6 +1746,8 @@ class App(*Base):
 
     # ================= cuenta corriente de Tango =================
     def _mostrar_tango(self) -> None:
+        if not self._se_ve():  # es de la pestaña que no está a la vista
+            return
         ruta = tango.archivo_actual(self.salida)
         if ruta is None:
             self.lbl_tango.configure(text="📊 Tango: sin cuenta corriente.\nArrastrá acá el Excel exportado.",
@@ -1654,7 +1804,11 @@ class App(*Base):
         nombre = "".join(c for c in self.nombre_tanda.get().strip() if c not in '<>:"/\\|?*') \
             or date.today().isoformat()
         self._estado("📥  Copiando archivos…")
-        threading.Thread(target=self._copiar, args=(rutas, nombre), daemon=True).start()
+        threading.Thread(target=self._copiar_de, args=(self.visible, rutas, nombre), daemon=True).start()
+
+    def _copiar_de(self, e: Empresa, rutas: list[Path], nombre: str) -> None:
+        self._hilo.emp = e  # lo copiado va a la carpeta de la pestaña donde se soltó, aunque se cambie de pestaña
+        self._copiar(rutas, nombre)
 
     def _copiar(self, rutas: list[Path], nombre: str) -> None:
         """Copia (nunca mueve) los PDF a la carpeta de escaneos. Una carpeta soltada pasa a
@@ -1691,9 +1845,11 @@ class App(*Base):
                     destinos.append(nombre)
                 else:
                     ignorados += 1
-            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, "", excel)))
+            self.mensajes.put(("copiado", (self._hilo.emp, list(dict.fromkeys(destinos)), copiados, ignorados, "",
+                                           excel)))
         except Exception as e:
-            self.mensajes.put(("copiado", (list(dict.fromkeys(destinos)), copiados, ignorados, str(e), excel)))
+            self.mensajes.put(("copiado", (self._hilo.emp, list(dict.fromkeys(destinos)), copiados, ignorados,
+                                           str(e), excel)))
 
     def _copiado(self, destinos: list[str], copiados: int, ignorados: int, error: str, excel: str = "") -> None:
         self._revisar_tandas()
@@ -1724,9 +1880,11 @@ class App(*Base):
 
     # ================= configuración =================
     def _guardar_preferencias(self) -> None:
-        PREFERENCIAS.write_text(json.dumps({"madre": str(self.madre), "salida": str(self.salida),
-                                            "auto": self.auto.get()}, ensure_ascii=False, indent=1),
-                                encoding="utf-8")
+        song = self.empresas["song"]
+        datos = {"madre": str(song.madre), "salida": str(song.salida), "auto": self.auto.get(),
+                 "empresas": {e.clave: {"madre": str(e.madre), "salida": str(e.salida)}
+                              for e in self.empresas.values() if e is not song}}
+        PREFERENCIAS.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def _cambio_auto(self) -> None:
         self._guardar_preferencias()
@@ -1742,7 +1900,7 @@ class App(*Base):
 
     def _configurar(self) -> None:
         v = ctk.CTkToplevel(self, fg_color=FONDO)
-        v.title("Carpetas")
+        v.title(f"Carpetas de {self.emp.nombre}" if len(self.empresas) > 1 else "Carpetas")
         v.geometry("640x300")
         v.transient(self)
         v.after(150, lambda: (v.lift(), v.focus_force(), v.grab_set()))
@@ -1768,6 +1926,12 @@ class App(*Base):
                 messagebox.showwarning(TITULO, "La carpeta de resultados no puede estar dentro de la de escaneos.",
                                        parent=v)
                 return
+            for otra in self.empresas.values():  # cada empresa con sus carpetas: nunca se mezclan
+                if otra is not self.emp and any(_dentro(a, b) or _dentro(b, a) for a in (madre, salida)
+                                                for b in (otra.madre, otra.salida)):
+                    messagebox.showwarning(TITULO, f"Esa carpeta es (o está dentro de) una de {otra.nombre}. "
+                                           f"Cada empresa tiene que tener sus propias carpetas.", parent=v)
+                    return
             self.madre, self.salida = madre, salida
             for c in (madre, salida):
                 try:
@@ -2048,9 +2212,13 @@ class App(*Base):
 
     # ================= utilidades =================
     def _estado(self, texto: str) -> None:
+        if not self._se_ve() and len(self.empresas) > 1:
+            texto = f"{self.emp.nombre} · {texto}"  # algo de la otra pestaña (que sigue procesando sola)
         self.lbl_estado.configure(text=texto)
 
     def _registro(self, texto: str) -> None:
+        if not self._se_ve():  # es de la pestaña que no está a la vista
+            return
         self.txt_registro.insert("end", texto.rstrip() + "\n")
         self.txt_registro.see("end")
 
@@ -2067,13 +2235,15 @@ class App(*Base):
             return
         self._detener.set()
         self.btn_detener.configure(state="disabled", text="Deteniendo…")
-        self._estado(f"⏹  Deteniendo «{self.trabajando}» (termina la hoja que está leyendo)…")
-        for nombre, _ in self.cola_tandas:
-            t = self.tandas.get(nombre)
-            if t:
-                t.estado, t.intentada = "detenida", t.firma
-                t.mensaje = "Quedó en pausa al detener. Tocá «Procesar ahora» para procesarla."
-        self.cola_tandas.clear()
+        with self._en(self.emp_trabajo):
+            self._estado(f"⏹  Deteniendo «{self.trabajando}» (termina la hoja que está leyendo)…")
+        for e in self.empresas.values():
+            for nombre, _ in e.cola_tandas:
+                t = e.tandas.get(nombre)
+                if t:
+                    t.estado, t.intentada = "detenida", t.firma
+                    t.mensaje = "Quedó en pausa al detener. Tocá «Procesar ahora» para procesarla."
+            e.cola_tandas.clear()
         self._dibujar_tandas()
         self._actualizar_cabecera()
 

@@ -173,6 +173,22 @@ nunca se tocan.** Si se agregan escaneos a un lote (o se escanea más tarde el m
 rehace solo, sin repetir el OCR de lo que ya estaba. Para rehacer uno que no
 cambió, en una consola escribir `procesar.bat --forzar`.
 
+## Song y CALS (dos pestañas)
+
+Arriba, debajo del encabezado, hay dos pestañas: **Song** y **CALS**. Cada una tiene sus propias carpetas
+(escaneos y resultados), sus tandas, su cuenta corriente de Tango y su resumen mensual: nunca se mezclan.
+
+- CALS se reconoce por su CUIT (30-70325047-1) y su punto de venta 7: sus facturas quedan como
+  `0007-000NNNNN`. Los clientes y los documentos (partes, remitos, OC) son los mismos que en Song.
+- Las carpetas de CALS, si no se cambian, son `C:\Escaneos_CALS` y `C:\Escaneos_Salida_CALS`. Para
+  cambiarlas: entrar a la pestaña CALS y tocar **⚙ Carpetas**. No pueden ser las mismas que las de Song.
+- Las dos se vigilan siempre: si llegan escaneos de Song mientras estás mirando CALS, se procesan solos
+  igual (la pestaña muestra ⏳ mientras procesa). Se procesa una tanda a la vez.
+- Una factura de CALS escaneada en la carpeta de Song (o al revés) va a **Otros** como "factura de otro
+  emisor": hay que pasarla a la carpeta de la otra empresa.
+- `procesar.bat` y la tarea nocturna procesan solo Song. Para CALS por consola:
+  `python -m clasificador --empresa cals procesar --madre C:/Escaneos_CALS --salida C:/Escaneos_Salida_CALS`.
+
 ## Sumar un cliente o un documento nuevo
 
 - Un cliente que solo tiene la factura (y a veces una nota de crédito o débito) **no necesita nada**:

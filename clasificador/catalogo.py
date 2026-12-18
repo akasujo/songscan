@@ -42,18 +42,30 @@ class TipoDocumento:
     vincular: list[dict] = field(default_factory=list)
     hojas_max: int = 1
     origen: str = ""
+    # Solo para otra empresa (ver _cambiar_emisor): una de estas frases tiene que estar (requiere) o cuenta
+    # como una sola de «alguna» (la marca "\0emisor").
+    requiere_emisor: list[str] = field(default_factory=list)
+    emisor_en_alguna: list[str] = field(default_factory=list)
+
+    def _esta(self, k: str, texto_normalizado: str) -> bool:
+        if k == "\0emisor":
+            return any(normalizar(f) in texto_normalizado for f in self.emisor_en_alguna)
+        return normalizar(k) in texto_normalizado
 
     def coincide(self, texto_normalizado: str) -> bool:
         if any(normalizar(k) in texto_normalizado for k in self.ninguna):
             return False
         if not all(normalizar(k) in texto_normalizado for k in self.requiere):
             return False
-        if self.alguna and sum(1 for k in self.alguna if normalizar(k) in texto_normalizado) < self.minimo:
+        if self.requiere_emisor and not any(normalizar(f) in texto_normalizado for f in self.requiere_emisor):
             return False
-        return bool(self.requiere or self.alguna)
+        if self.alguna and sum(1 for k in self.alguna if self._esta(k, texto_normalizado)) < self.minimo:
+            return False
+        return bool(self.requiere or self.alguna or self.requiere_emisor)
 
     def puntaje(self, texto_normalizado: str) -> int:
-        return sum(1 for k in self.requiere + self.alguna if normalizar(k) in texto_normalizado)
+        return (sum(1 for k in self.requiere + self.alguna if self._esta(k, texto_normalizado))
+                + any(normalizar(f) in texto_normalizado for f in self.requiere_emisor))
 
     def regla_vinculo(self, por: str) -> dict:
         for r in self.vincular:
@@ -95,11 +107,34 @@ def tipo_desde_dict(d: dict, origen: str = "") -> TipoDocumento:
     )
 
 
-def cargar_catalogo(carpeta: Path) -> list[TipoDocumento]:
+def _cambiar_emisor(t: TipoDocumento, frases: list[str]) -> None:
+    """Los YAML reconocen los comprobantes propios por «song» o su CUIT. Para otra empresa (CALS), esas
+    frases se cambian por las suyas: en «alguna», todas las de la empresa; en «requiere» (tiene que estar
+    sí o sí) basta con una de ellas, igual que antes bastaba «song»."""
+    from .config import FRASES_SONG
+    song = {normalizar(f) for f in FRASES_SONG}
+    if not any(normalizar(k) in song for k in t.requiere + t.alguna):
+        return
+    if any(normalizar(k) in song for k in t.requiere):
+        t.requiere = [k for k in t.requiere if normalizar(k) not in song]
+        t.requiere_emisor = list(frases)
+    if any(normalizar(k) in song for k in t.alguna):
+        t.alguna = [k for k in t.alguna if normalizar(k) not in song] + ["\0emisor"]
+        t.requiere_emisor = t.requiere_emisor or []
+        t.emisor_en_alguna = list(frases)
+
+
+def cargar_catalogo(carpeta: Path, frases_emisor: list[str] | None = None) -> list[TipoDocumento]:
+    """`frases_emisor`: las de la empresa (Config.frases_emisor). Sin ellas, o con las de Song, el catálogo
+    queda tal cual está escrito."""
+    from .config import FRASES_SONG
     tipos = []
     for ruta in sorted(Path(carpeta).rglob("*.yaml")):
         d = yaml.safe_load(ruta.read_text(encoding="utf-8")) or {}
-        tipos.append(tipo_desde_dict(d, str(ruta)))
+        t = tipo_desde_dict(d, str(ruta))
+        if frases_emisor and [normalizar(f) for f in frases_emisor] != [normalizar(f) for f in FRASES_SONG]:
+            _cambiar_emisor(t, frases_emisor)
+        tipos.append(t)
     return tipos
 
 
@@ -139,7 +174,8 @@ def firma_de_tipo(tipo: str, firmas: dict[str, str]) -> str | None:
 def palabras_clave(tipos: list[TipoDocumento]) -> list[str]:
     ks = set()
     for t in tipos:
-        ks.update(normalizar(k) for k in t.requiere + t.alguna)
+        ks.update(normalizar(k) for k in t.requiere + t.alguna + t.requiere_emisor + t.emisor_en_alguna
+                  if k != "\\0emisor")
     return sorted(k for k in ks if len(k) >= 5)
 
 

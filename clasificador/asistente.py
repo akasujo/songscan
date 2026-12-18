@@ -39,7 +39,7 @@ from .ocr import normalizar
 
 _PALABRA = re.compile(r"[a-zñ]{2,}")
 # Nuestro nombre aparece en todo lo que recibe el cliente (y el OCR lo corta: "alimentic").
-_RUIDO = ("song", "industri", "aliment")
+_RUIDO = ("song", "industri", "aliment", "cals")  # cals: la otra empresa (pestaña CALS)
 
 
 def _es_ruido(palabra: str) -> bool:
@@ -339,7 +339,7 @@ def asistente(carpeta: Path, cfg: Config, cliente: str = "", documento: str = ""
             p.ubicaciones = ubicar_numero(p.texto, p.factura_antes)
 
     aviso("\n2) Buscando las frases que identifican al documento…")
-    tipos = cargar_catalogo(cfg.catalogo)
+    tipos = cargar_catalogo(cfg.catalogo, cfg.frases_emisor)
     ya_usadas = {normalizar(k) for t in tipos for k in t.alguna + t.requiere}
     frases_id, minimo = proponer_frases([p.texto for p in ejemplos], [p.texto for p in otros], ya_usadas)
     if not frases_id:

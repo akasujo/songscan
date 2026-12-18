@@ -5,6 +5,8 @@
         cada subcarpeta de la carpeta madre es un lote aparte.
     python -m clasificador procesar --entrada "D:/Escaneos/Reclamo cencosud DIC 26" --salida D:/Salida
     python -m clasificador procesar --madre D:/Escaneos --salida D:/Salida   (cada subcarpeta es un lote)
+    python -m clasificador --empresa cals procesar --madre D:/Escaneos_CALS --salida D:/Escaneos_Salida_CALS
+        (la otra empresa: su CUIT y punto de venta 7; las carpetas también se pueden poner en config.yaml)
     python -m clasificador verificar                         (controla que todo esté instalado)
     python -m clasificador nuevo-documento <carpeta>         (asistente para sumar un documento de un cliente)
     python -m clasificador guardar-muestra <carpeta>         (guarda escaneos reales con su resultado correcto)
@@ -63,6 +65,7 @@ def verificar(cfg) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="clasificador", description="songscan: clasificador de comprobantes escaneados")
     ap.add_argument("--config", type=Path, default=None, help="config.yaml (por defecto, el del programa)")
+    ap.add_argument("--empresa", default="song", help="song (por defecto) o cals: CUIT, puntos de venta y carpetas")
     sub = ap.add_subparsers(dest="comando", required=True)
     pr = sub.add_parser("procesar", help="Procesa un lote o todos los lotes de la carpeta madre")
     g = pr.add_mutually_exclusive_group()
@@ -87,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # consola de Windows
-    cfg = cargar_config(args.config)
+    cfg = cargar_config(args.config, args.empresa)
     if args.comando == "verificar":
         return verificar(cfg)
     if args.comando == "nuevo-documento":

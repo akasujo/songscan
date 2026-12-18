@@ -109,7 +109,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     datos_corr = correcciones.leer(salida)
     if correcciones.aplicar(paginas, datos_corr):
         aviso("  Se aplicaron correcciones hechas a mano.")
-    tipos = cargar_catalogo(cfg.catalogo)
+    tipos = cargar_catalogo(cfg.catalogo, cfg.frases_emisor)
     res = agrupar(paginas, tipos, cfg.pistas_carpeta, cfg.tolerar_digito_faltante)
     if firma_tango:
         aviso(f"Cuenta corriente de Tango: {firma_tango.split('|')[0]} ({len(facturas_tango)} facturas)")

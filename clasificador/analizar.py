@@ -37,7 +37,7 @@ def _iniciar(cfg: Config) -> None:
         return  # el catálogo se vuelve a leer si se sumó o corrigió un documento
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")  # Tesseract con varios hilos por proceso es más lento
     ocr_mod.configurar(cfg.tesseract_cmd)
-    tipos = cargar_catalogo(cfg.catalogo)
+    tipos = cargar_catalogo(cfg.catalogo, cfg.frases_emisor)
     _estado.update(cfg=cfg, firma=firma, tipos=tipos, claves=palabras_clave(tipos),
                    propio=next((t for t in tipos if t.propio), None))
 
