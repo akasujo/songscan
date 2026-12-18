@@ -15,7 +15,7 @@ ARCHIVO_ERROR = Path(__file__).resolve().parent.parent / "error_al_abrir.txt"
 def _cartel(texto: str) -> None:
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, texto, "Clasificador de comprobantes", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, texto, "songscan", 0x10)
         return
     except Exception:
         pass
@@ -24,7 +24,7 @@ def _cartel(texto: str) -> None:
         from tkinter import messagebox
         raiz = tkinter.Tk()
         raiz.withdraw()
-        messagebox.showerror("Clasificador de comprobantes", texto)
+        messagebox.showerror("songscan", texto)
         raiz.destroy()
     except Exception:
         print(texto, file=sys.__stderr__ or sys.stderr)

@@ -53,7 +53,7 @@ def icono() -> Path:
     propio = RAIZ / "icono.ico"
     return propio if propio.exists() else Path(__file__).with_name("icono.ico")
 LEEME = "LEEME - Problemas de cada factura.txt"
-TITULO = "Clasificador de comprobantes"
+TITULO = "songscan"
 ESPERA = 15          # segundos sin cambios antes de procesar (el escáner puede estar guardando)
 INTERVALO_MS = 5000  # cada cuánto se revisa la carpeta de escaneos
 FUENTE = "Segoe UI"
@@ -235,6 +235,9 @@ class App(*Base):
         self._estilo_tabla()
         self._armar()
         self.after(120, self._al_cambiar_tamano)
+        # Si arrancaba con Windows con el nombre viejo, se pasa al nombre nuevo.
+        if self._acceso_inicio().with_name("Clasificador de comprobantes.lnk").exists():
+            self._inicio_windows(True)
         if self.dnd:
             self.drop_target_register(DND_FILES)
             self.dnd_bind("<<Drop>>", self._soltar)
@@ -283,7 +286,7 @@ class App(*Base):
         if nivel == self._nivel_ancho or not hasattr(self, "_botones_tanda"):
             return
         self._nivel_ancho = nivel
-        self.lbl_titulo.configure(text="🧾  " + TITULO if nivel == 0 else "🧾  Clasificador" if nivel == 1 else "🧾",
+        self.lbl_titulo.configure(text="🧾  " + TITULO if nivel < 2 else "🧾",
                                   font=(FUENTE, 20 if nivel == 0 else 18, "bold"))
         if nivel == 2:
             self.lbl_version.pack_forget()
@@ -1949,6 +1952,12 @@ class App(*Base):
 
     def _inicio_windows(self, activar: bool) -> None:
         acceso = self._acceso_inicio()
+        viejo = acceso.with_name("Clasificador de comprobantes.lnk")  # nombre anterior a «songscan»
+        if viejo.exists():
+            try:
+                viejo.unlink()
+            except OSError:
+                pass
         if not activar:
             if acceso.exists():
                 acceso.unlink()
@@ -1957,7 +1966,7 @@ class App(*Base):
             return
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{acceso}');"
-              f"$s.TargetPath='{pythonw}';$s.Arguments='-m clasificador.app';"
+              f"$s.TargetPath='{pythonw}';$s.Arguments='-m clasificador.abrir';"
               f"$s.WorkingDirectory='{RAIZ}';$s.IconLocation='{icono()}';$s.Save()")
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=0x08000000, check=False)
 

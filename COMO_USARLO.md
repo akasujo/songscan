@@ -11,7 +11,7 @@
    - baja el idioma español del OCR e instala las librerías;
    - pregunta, con una ventanita, la carpeta donde el escáner deja los PDF y la de resultados (si ya
      están en `config.yaml` y existen, no pregunta);
-   - crea el acceso directo **"Clasificador de comprobantes"** en el escritorio y abre el programa.
+   - crea el acceso directo **"songscan"** en el escritorio y abre el programa.
 
    Tarda unos minutos. Para **actualizar** después, el mismo doble clic: baja lo nuevo sin tocar
    `config.yaml`, y si había documentos enseñados que cambiaron, guarda antes una copia en
@@ -55,7 +55,7 @@
 1. Escanear una vez por día. El escáner deja los PDF sueltos en `Escaneos`; no hace falta moverlos.
    - Primero la factura (ORIGINAL y/o DUPLICADO) y después sus documentos: partes, RECADV, notas de crédito.
    - No hace falta separar en "con parte" y "sin parte": el programa clasifica por contenido.
-2. Abrir el acceso directo **"Clasificador de comprobantes"** del escritorio (lo crea `instalar.bat`;
+2. Abrir el acceso directo **"songscan"** del escritorio (lo crea `instalar.bat`;
    también se abre con `abrir_clasificador.bat`). En la ventana:
    - **Arrastrar los PDF (o una carpeta entera) a la ventana**, o usar *Elegir archivos…*. Se copian a
      la carpeta de escaneos (los originales no se tocan): los PDF sueltos van a la tanda del cuadro

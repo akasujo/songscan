@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Clasificador de comprobantes
+title songscan
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
   echo Primero hay que ejecutar instalar.bat

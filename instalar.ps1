@@ -1,4 +1,4 @@
-﻿# Instalación del clasificador de comprobantes. Lo llama instalar.bat (doble clic).
+﻿# Instalación de songscan (clasificador de comprobantes). Lo llama instalar.bat (doble clic).
 # Se puede correr las veces que haga falta: lo que ya está instalado se saltea.
 $ErrorActionPreference = "Stop"
 $raiz = $PSScriptRoot
@@ -194,15 +194,17 @@ Paso "Acceso directo en el escritorio"
 $icono = Join-Path $raiz "icono.ico"
 if (-not (Test-Path $icono)) { $icono = Join-Path $raiz "clasificador\icono.ico" }
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut(
-    (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clasificador de comprobantes.lnk"))
+    (Join-Path ([Environment]::GetFolderPath("Desktop")) "songscan.lnk"))
 $s.TargetPath = Join-Path $raiz ".venv\Scripts\pythonw.exe"
 $s.Arguments = "-m clasificador.abrir"
 $s.WorkingDirectory = $raiz
-$s.Description = "Clasificador de comprobantes escaneados"
+$s.Description = "songscan: clasificador de comprobantes escaneados"
 $s.IconLocation = $icono
 $s.Save()
 
 Write-Host ""
-Write-Host "Listo. Abrir 'Clasificador de comprobantes' desde el escritorio." -ForegroundColor Green
+# El acceso directo con el nombre viejo se borra, para que no queden dos.
+Remove-Item (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clasificador de comprobantes.lnk") -ErrorAction SilentlyContinue
+Write-Host "Listo. Abrir 'songscan' desde el escritorio." -ForegroundColor Green
 # Se abre el programa para empezar a usarlo.
 Start-Process (Join-Path $raiz ".venv\Scripts\pythonw.exe") -ArgumentList "-m", "clasificador.abrir" -WorkingDirectory $raiz

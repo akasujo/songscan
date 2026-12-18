@@ -61,7 +61,7 @@ def verificar(cfg) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="clasificador", description="Clasificador de comprobantes escaneados")
+    ap = argparse.ArgumentParser(prog="clasificador", description="songscan: clasificador de comprobantes escaneados")
     ap.add_argument("--config", type=Path, default=None, help="config.yaml (por defecto, el del programa)")
     sub = ap.add_subparsers(dest="comando", required=True)
     pr = sub.add_parser("procesar", help="Procesa un lote o todos los lotes de la carpeta madre")
