@@ -33,6 +33,8 @@ import customtkinter as ctk
 
 from . import __version__, correcciones, reclamos, resumen, tango
 from .buscar import coincide
+from .clientes import Directorio
+from .en_vivo import Vista
 from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
 from .escaneo import Detenido, listar
@@ -102,6 +104,7 @@ class Tanda:
     filas: list[dict] = field(default_factory=list)
     no_antes: float = 0.0              # si otro proceso tenía el candado, cuándo reintentar
     archivos: list[str] | None = None  # tanda del día: nombres de los PDF sueltos en la carpeta de escaneos
+    vivo: Vista | None = None          # mientras se procesa: las facturas ya leídas (en_vivo.py)
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -637,6 +640,12 @@ class App(*Base):
             return self._arrancar()
         self.trabajando = nombre
         t.estado, t.progreso, t.intentada, t.mensaje = "procesando", (0, 0), t.firma, ""
+        try:
+            directorio = Directorio(self.salida)
+        except Exception:  # sin nombres aprendidos se ve el CUIT; no frena nada
+            directorio = None
+        t.vivo, t.filas = Vista(self.cfg.clientes, directorio), []
+        self._vivo_cambio = False
         self._dibujar_tandas()
         self._actualizar_cabecera()
         self.txt_registro.delete("1.0", "end")
@@ -646,6 +655,8 @@ class App(*Base):
         self.btn_detener.pack(side="right", padx=(0, 14))
         self.barra.pack(side="right", padx=14)
         self._estado(f"⏳  Procesando «{nombre}»…")
+        if self.seleccion in (None, nombre) and not self.vista_busqueda.winfo_ismapped():
+            self._mostrar_tanda(nombre)  # así se ven aparecer las facturas a medida que se leen
         threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos), daemon=True).start()
 
     def _trabajo(self, nombre: str, ruta: Path, forzar: bool, archivos: list[str] | None = None) -> None:
@@ -660,7 +671,8 @@ class App(*Base):
                                                             if e.rel in nombres]}
                 res, _ = procesar_lote(ruta, self.salida, self.cfg, forzar=forzar, aviso=aviso,
                                        progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))),
-                                       detener=self._detener.is_set, **extra)
+                                       detener=self._detener.is_set,
+                                       al_leer=lambda p: m.put(("hoja", (nombre, p))), **extra)
                 if res:
                     try:  # el resumen mensual queda siempre al día (nunca frena el procesamiento)
                         resumen.escribir(self.salida)
@@ -690,16 +702,53 @@ class App(*Base):
                         self._dibujar_tarjeta(t)
                     self.barra.set(h / max(tot, 1))
                     self._estado(f"⏳  Procesando «{nombre}»: página {h} de {tot}")
+                elif tipo == "hoja":
+                    nombre, p = dato
+                    t = self.tandas.get(nombre)
+                    if t and t.vivo and t.estado == "procesando" and t.vivo.agregar(p):
+                        self._vivo_cambio = True
                 elif tipo == "copiado":
                     self._copiado(*dato)
                 elif tipo == "fin":
                     self._fin(*dato)
         except queue.Empty:
             pass
+        if getattr(self, "_vivo_cambio", False) and time.time() - getattr(self, "_vivo_dibujo", 0) > 0.6:
+            self._vivo_cambio, self._vivo_dibujo = False, time.time()  # a lo sumo ~2 veces por segundo
+            t = self.tandas.get(self.trabajando or "")
+            if t and t.vivo:
+                t.filas = t.vivo.filas()
+                if self.seleccion == t.nombre and not self.vista_busqueda.winfo_ismapped():
+                    self._refrescar_vivo(t)
         self.after(150, self._revisar_mensajes)
+
+    def _refrescar_vivo(self, t: Tanda) -> None:
+        """Actualiza los números y la tabla sin perder lo elegido ni lo escrito en el buscador."""
+        cuenta = {f: 0 for f in FILTROS}
+        for f in t.filas:
+            cuenta["Todas"] += 1
+            cuenta[_clase(f)] = cuenta.get(_clase(f), 0) + 1
+        for filtro, (_, lbl, _, _) in self.num.items():
+            lbl.configure(text=str(cuenta.get(filtro, 0)))
+        elegida = self._fila_elegida()
+        y = self.tabla.yview()[0]
+        self._llenar_tabla()
+        if elegida:
+            for i, f in enumerate(self.filas_vista):
+                if f.get("numero") == elegida.get("numero"):
+                    self.tabla.selection_set(str(i))
+                    break
+        self.tabla.yview_moveto(y)
 
     def _fin(self, nombre: str, resultado: str, error: str) -> None:
         self.trabajando = None
+        if nombre in self.tandas:
+            t0 = self.tandas[nombre]
+            if t0.vivo and resultado == "detenida":
+                t0.filas = t0.vivo.filas()  # lo leído hasta ahí sigue a la vista
+            elif resultado != "ok":
+                t0.filas = []
+            t0.vivo = None
         self.barra.pack_forget()
         self.btn_detener.pack_forget()
         t = self.tandas.get(nombre)
@@ -886,8 +935,14 @@ class App(*Base):
                                     else "Con diferencias" if f.get("diferencias") and _clase(f) != "Con problemas"
                                     else _clase(f),))
         self.lbl_filtro.configure(text=f"{len(self.filas_vista)} de {len(t.filas)}" if t.filas else "")
+        if t.filas and t.estado != "procesando" and self.lbl_detalle.cget("text").startswith("Procesando…"):
+            self.lbl_detalle.configure(text="Doble clic en una factura para abrir su PDF.", text_color=GRIS)
+        elif t.estado == "procesando" and t.filas:
+            self.lbl_detalle.configure(text="Procesando… las facturas van apareciendo a medida que se leen; "
+                                            "los PDF se arman al terminar.", text_color=GRIS)
         if not t.filas:
-            self.lbl_detalle.configure(text={"procesando": "Procesando… el resultado aparece acá al terminar.",
+            self.lbl_detalle.configure(text={"procesando": "Procesando… las facturas van apareciendo acá a medida "
+                                                           "que se leen.",
                                              "error": f"Error: {t.mensaje}"}.get(t.estado, ""))
 
     def _ordenar(self, col: str) -> None:
@@ -923,6 +978,10 @@ class App(*Base):
 
     def _abrir_pdf(self) -> None:
         f = self._fila_elegida()
+        if f and f.get("en_vivo"):
+            self.lbl_detalle.configure(text="Esta factura ya se leyó, pero su PDF se arma cuando termina la tanda.",
+                                       text_color=AMARILLO)
+            return
         if f and f.get("ruta_salida") and self.seleccion:
             _abrir(self.salida / self.seleccion / f["ruta_salida"])
 

@@ -62,7 +62,8 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
                   progreso: Callable[[int, int], None] | None = None,
                   entradas: list[Entrada] | None = None, nombre: str | None = None,
                   espera_min: float = 0, memo: dict | None = None,
-                  detener: Callable[[], bool] | None = None) -> tuple[Resultado | None, Path]:
+                  detener: Callable[[], bool] | None = None,
+                  al_leer: Callable | None = None) -> tuple[Resultado | None, Path]:
     """Procesa un lote.
 
     Normalmente el lote es la carpeta `entrada` entera. Para los lotes por día, `entradas` trae los
@@ -102,7 +103,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         return None, destino
 
     cache = Cache(salida / ".cache_analisis.json", firmas)
-    paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso, detener)
+    paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso, detener, al_leer)
     if detener and detener():  # antes de tocar la salida: la tanda queda como estaba
         raise Detenido("Procesamiento detenido por el usuario.")
     datos_corr = correcciones.leer(salida)

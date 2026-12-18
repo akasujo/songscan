@@ -130,6 +130,10 @@
      en gris y el índice dice dónde estaba la anterior. Si lo nuevo trae algo que la anterior no tenía
      (un remito, una orden de compra), se le agrega al PDF bueno. Una factura de 2 hojas (las dos dicen
      ORIGINAL) no se toma como repetida.
+   - **En vivo:** mientras se procesa, la tanda se abre sola y las facturas van apareciendo en la tabla
+     a medida que se leen, ya con su número, cliente, fecha e importe, ordenadas por día y cliente. Los PDF
+     se arman todos juntos al terminar (así, si se detiene, no quedan archivos a medio hacer); ahí la tabla
+     se completa con los documentos y los problemas de cada una.
    - **Detener:** mientras se procesa, abajo a la derecha (al lado de la barra de avance) está el botón
      rojo **⏹ Detener**. Corta después de la hoja que está leyendo, no toca lo que ya había en la salida,
      y las tandas que esperaban su turno quedan en pausa. Quedan como **Detenida** y no arrancan solas

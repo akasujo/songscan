@@ -196,9 +196,11 @@ def _de_a_una(pendientes: list, guardar: Callable, aviso: Callable[[str], None],
 def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None = None,
                       aviso: Callable[[str], None] = print,
                       progreso: Callable[[int, int], None] | None = None,
-                      detener: Callable[[], bool] | None = None) -> list[Pagina]:
+                      detener: Callable[[], bool] | None = None,
+                      al_leer: Callable[[Pagina], None] | None = None) -> list[Pagina]:
     """`progreso(hechas, total)` se llama después de cada página analizada (para la ventana).
-    Si `detener()` da verdadero, se corta entre hoja y hoja con `Detenido` (lo leído queda en la caché)."""
+    Si `detener()` da verdadero, se corta entre hoja y hoja con `Detenido` (lo leído queda en la caché).
+    `al_leer(pagina)` recibe cada hoja apenas está (también las de la caché): la vista en vivo de la ventana."""
     pendientes, resultados = [], {}
     for e in entradas:
         for i in range(e.paginas):
@@ -207,6 +209,8 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
                 p = Pagina.de_dict(previo)
                 p.archivo, p.carpeta = e.rel, e.carpeta  # el mismo archivo pudo cambiar de lugar
                 resultados[(e.rel, i)] = p
+                if al_leer:
+                    al_leer(p)
             else:
                 pendientes.append((str(e.ruta), i, e.rel, e.hash, e.carpeta, cfg))
     if pendientes:
@@ -217,6 +221,8 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
             resultados[(p.archivo, p.pagina)] = p
             if cache and not getattr(p, "fallida", False):
                 cache.guardar(p)
+            if al_leer:
+                al_leer(p)
             if progreso:
                 progreso(len(resultados) - ya_hechas, len(pendientes))
 

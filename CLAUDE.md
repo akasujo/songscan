@@ -166,3 +166,8 @@ invalidar la caché.
   esperarlo). Lo leído queda en la caché; la salida de la tanda no se toca (se corta antes de exportar).
   La tanda y las que estaban en cola quedan «Detenida» (`intentada = firma`: no se rehacen solas hasta que
   cambien sus archivos o se toque «Procesar ahora»/«Rehacer»).
+- Vista en vivo (`clasificador/en_vivo.py`, `Vista`, probado en `tests/test_en_vivo.py`): `analizar_entradas(al_leer=...)`
+  manda cada hoja (también las de la caché) a la ventana, que muestra una fila por factura leída (número, cliente
+  por config/Directorio/OCR, fecha, importe, documentos que la nombran), redibujando a lo sumo ~2 veces por
+  segundo. Es vista previa: los PDF se siguen armando al final (se pidió poder detener sin dejar nada a medias)
+  y al terminar se reemplaza por el índice. Las filas llevan `en_vivo` (doble clic avisa que falta el PDF).
