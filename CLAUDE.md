@@ -161,4 +161,8 @@ invalidar la caché.
   lo leído se guarda en la caché y lo que falta sigue de a una hoja (`_de_a_una`); la hoja culpable va a
   Otros con "No se pudo leer esta hoja" y no se cachea. Si se caen 3 seguidas, sigue sin procesos aparte.
   Un error común en una hoja tampoco frena la tanda (`_trabajo`).
-
+- Botón «⏹ Detener» (`App._detener_proceso`, al lado de la barra de avance): `procesar_lote(detener=...)` →
+  `analizar_entradas` corta entre hoja y hoja con `escaneo.Detenido` (cancela lo que faltaba del pool sin
+  esperarlo). Lo leído queda en la caché; la salida de la tanda no se toca (se corta antes de exportar).
+  La tanda y las que estaban en cola quedan «Detenida» (`intentada = firma`: no se rehacen solas hasta que
+  cambien sus archivos o se toque «Procesar ahora»/«Rehacer»).

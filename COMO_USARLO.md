@@ -130,6 +130,11 @@
      en gris y el índice dice dónde estaba la anterior. Si lo nuevo trae algo que la anterior no tenía
      (un remito, una orden de compra), se le agrega al PDF bueno. Una factura de 2 hojas (las dos dicen
      ORIGINAL) no se toma como repetida.
+   - **Detener:** mientras se procesa, abajo a la derecha (al lado de la barra de avance) está el botón
+     rojo **⏹ Detener**. Corta después de la hoja que está leyendo, no toca lo que ya había en la salida,
+     y las tandas que esperaban su turno quedan en pausa. Quedan como **Detenida** y no arrancan solas
+     (salvo que lleguen archivos nuevos). Para seguir, elegila y tocá **Procesar ahora**: las hojas ya
+     leídas no se vuelven a leer.
    - El PDF de cada factura lleva el número como nombre. Si tiene documentos (parte, remito, RECADV, nota de
      crédito) van en el mismo PDF, después de la factura. Una factura sola, sin nada más, es lo
      normal para muchos clientes y no se marca como problema.

@@ -16,3 +16,11 @@ def trabajo(args):
 def _en_principal() -> bool:
     import multiprocessing as mp
     return mp.current_process().name == "MainProcess"
+
+
+def trabajo_bien(args):
+    """Para probar «Detener»: un análisis falso que no se cae."""
+    ruta, pagina, rel, hash_, carpeta, cfg = args
+    p = Pagina(archivo=rel, pagina=pagina, hash=hash_, carpeta=carpeta)
+    p.tipo = "parte"
+    return p

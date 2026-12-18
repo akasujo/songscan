@@ -35,7 +35,7 @@ from . import __version__, correcciones, reclamos, resumen, tango
 from .buscar import coincide
 from .config import RAIZ, cargar_config
 from .exportar import nombre_libre
-from .escaneo import listar
+from .escaneo import Detenido, listar
 from .lotes import Candado, YaEnProceso, dia_de_escaneo, nombre_lote_dia
 from .catalogo import firmas_catalogo
 from .procesar import MANIFIESTO, VERSION_SALIDA, catalogo_vigente, hay_que_rehacer, procesar_lote
@@ -77,6 +77,7 @@ ESTADOS = {
     "problemas": ("Lista · revisar", ROJO, ROJO_CLARO),
     "sin_nuevos": ("Archivos repetidos", GRIS, GRIS_CLARO),
     "error": ("Error", "#ffffff", ROJO),
+    "detenida": ("Detenida", AMARILLO, AMARILLO_CLARO),
 }
 
 COLUMNAS = (  # (columna de indice.csv, título, ancho)
@@ -216,6 +217,7 @@ class App(*Base):
         self.seleccion: str | None = None
         self.cola_tandas: list[tuple[str, bool]] = []
         self.trabajando: str | None = None
+        self._detener = threading.Event()  # «Detener»: el motor corta entre hoja y hoja
         self.mensajes: queue.Queue = queue.Queue()
         self.orden = ("fecha", False)  # por día y después por cliente
         self.filas_vista: list[dict] = []
@@ -419,6 +421,8 @@ class App(*Base):
         self.lbl_estado.pack(side="left", padx=14, fill="x", expand=True)
         self.barra = ctk.CTkProgressBar(pie, width=260, progress_color=VERDE)  # se muestra solo al procesar
         self.barra.set(0)
+        self.btn_detener = ctk.CTkButton(pie, text="⏹  Detener", width=110, height=28, font=(FUENTE, 12, "bold"),
+                                         fg_color=ROJO, hover_color="#8e1c1c", command=self._detener_proceso)
 
     def _armar_vacio(self) -> None:
         self.vacio = ctk.CTkFrame(self.der, fg_color="transparent")
@@ -637,6 +641,9 @@ class App(*Base):
         self._actualizar_cabecera()
         self.txt_registro.delete("1.0", "end")
         self.barra.set(0)
+        self._detener.clear()
+        self.btn_detener.configure(state="normal", text="⏹  Detener")
+        self.btn_detener.pack(side="right", padx=(0, 14))
         self.barra.pack(side="right", padx=14)
         self._estado(f"⏳  Procesando «{nombre}»…")
         threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos), daemon=True).start()
@@ -652,13 +659,17 @@ class App(*Base):
                     extra = {"nombre": nombre, "entradas": [e for e in listar(ruta, recursivo=False, aviso=aviso)
                                                             if e.rel in nombres]}
                 res, _ = procesar_lote(ruta, self.salida, self.cfg, forzar=forzar, aviso=aviso,
-                                       progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))), **extra)
+                                       progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))),
+                                       detener=self._detener.is_set, **extra)
                 if res:
                     try:  # el resumen mensual queda siempre al día (nunca frena el procesamiento)
                         resumen.escribir(self.salida)
                     except Exception as e:
                         aviso(f"No se pudo actualizar el resumen mensual: {e}")
             m.put(("fin", (nombre, "ok" if res else "nada", "")))
+        except Detenido:
+            aviso("Procesamiento detenido. Lo ya leído quedó guardado: al seguir no se vuelve a leer.")
+            m.put(("fin", (nombre, "detenida", "")))
         except YaEnProceso as e:
             m.put(("fin", (nombre, "ocupado", str(e))))
         except Exception as e:  # una tanda con problemas no frena a las demás
@@ -690,6 +701,7 @@ class App(*Base):
     def _fin(self, nombre: str, resultado: str, error: str) -> None:
         self.trabajando = None
         self.barra.pack_forget()
+        self.btn_detener.pack_forget()
         t = self.tandas.get(nombre)
         if t:
             if resultado == "ocupado":  # se reintenta sola en la próxima revisión de la carpeta
@@ -698,7 +710,12 @@ class App(*Base):
                 self._estado(f"⏳  «{nombre}» espera: {error}")
                 self._dibujar_tarjeta(t)
                 return self._arrancar()
-            if resultado == "error":
+            if resultado == "detenida":  # no se rehace sola hasta que cambien sus archivos (intentada = firma)
+                t.estado = "detenida"
+                t.mensaje = ("Se detuvo a pedido. Las páginas ya leídas quedaron guardadas: tocá «Procesar ahora» "
+                             "para seguir desde ahí.")
+                self._estado(f"⏹  «{nombre}» detenida. Para seguir, tocá «Procesar ahora».")
+            elif resultado == "error":
                 t.estado, t.mensaje = "error", error
                 self._estado(f"❌  Error al procesar «{nombre}»: {error}")
             elif (self.salida / nombre / MANIFIESTO).exists():
@@ -711,7 +728,7 @@ class App(*Base):
                 t.mensaje = "Todos sus archivos ya se habían procesado en otra tanda."
                 self._estado(f"ℹ  «{nombre}»: {t.mensaje}")
             self._dibujar_tarjeta(t)
-            if resultado != "nada":
+            if resultado not in ("nada", "detenida"):
                 self.bell()
         if not self.vista_busqueda.winfo_ismapped() and self.seleccion in (nombre, None):
             self._mostrar_tanda(nombre)
@@ -1982,6 +1999,24 @@ class App(*Base):
     def _poner(caja: ctk.CTkTextbox, texto: str) -> None:
         caja.delete("1.0", "end")
         caja.insert("1.0", texto)
+
+    def _detener_proceso(self) -> None:
+        """Detiene la tanda que se está procesando y deja en pausa las que esperaban su turno.
+        Lo leído queda en la caché; la salida de la tanda no se toca. Ninguna arranca sola de nuevo
+        hasta que lleguen o cambien sus archivos, o se toque «Procesar ahora» / «Rehacer»."""
+        if not self.trabajando:
+            return
+        self._detener.set()
+        self.btn_detener.configure(state="disabled", text="Deteniendo…")
+        self._estado(f"⏹  Deteniendo «{self.trabajando}» (termina la hoja que está leyendo)…")
+        for nombre, _ in self.cola_tandas:
+            t = self.tandas.get(nombre)
+            if t:
+                t.estado, t.intentada = "detenida", t.firma
+                t.mensaje = "Quedó en pausa al detener. Tocá «Procesar ahora» para procesarla."
+        self.cola_tandas.clear()
+        self._dibujar_tandas()
+        self._actualizar_cabecera()
 
     def _cerrar(self) -> None:
         if self.trabajando and not messagebox.askyesno(

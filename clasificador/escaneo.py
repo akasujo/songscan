@@ -125,6 +125,15 @@ class Cache:
         tmp.replace(self.ruta)
 
 
+class Detenido(Exception):
+    """El usuario pidió detener el procesamiento. Lo ya leído queda en la caché."""
+
+
+def _revisar(detener: Callable[[], bool] | None) -> None:
+    if detener and detener():
+        raise Detenido("Procesamiento detenido por el usuario.")
+
+
 def _hoja_fallida(args, motivo: str) -> Pagina:
     """Hoja que no se pudo analizar: queda como desconocida (va a Otros con el motivo) y no se guarda
     en la caché, así la próxima corrida la vuelve a intentar."""
@@ -147,7 +156,8 @@ def _clave(t) -> tuple[str, int]:
     return t[2], t[1]
 
 
-def _de_a_una(pendientes: list, guardar: Callable, aviso: Callable[[str], None]) -> None:
+def _de_a_una(pendientes: list, guardar: Callable, aviso: Callable[[str], None],
+              detener: Callable[[], bool] | None = None) -> None:
     """Analiza las hojas de a una, cada una en un proceso aparte del programa: si el lector se cae con
     una hoja, esa hoja va a Otros y se sigue con la próxima. Si se cae con todas (el problema no es la
     hoja sino la PC), se sigue dentro del mismo programa, sin procesos aparte."""
@@ -155,9 +165,11 @@ def _de_a_una(pendientes: list, guardar: Callable, aviso: Callable[[str], None])
     ex = None
     try:
         for i, t in enumerate(pendientes):
+            _revisar(detener)
             if seguidas >= 3:
                 aviso("Los procesos aparte no andan en esta PC: se sigue sin ellos (más lento).")
                 for t2 in pendientes[i:]:
+                    _revisar(detener)
                     guardar(_trabajo(t2))
                 return
             if ex is None:
@@ -171,6 +183,11 @@ def _de_a_una(pendientes: list, guardar: Callable, aviso: Callable[[str], None])
                 ex.shutdown(wait=False, cancel_futures=True)
                 ex = None
                 seguidas += 1
+    except Detenido:
+        if ex is not None:
+            ex.shutdown(wait=False, cancel_futures=True)
+            ex = None
+        raise
     finally:
         if ex is not None:
             ex.shutdown(wait=True)
@@ -178,8 +195,10 @@ def _de_a_una(pendientes: list, guardar: Callable, aviso: Callable[[str], None])
 
 def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None = None,
                       aviso: Callable[[str], None] = print,
-                      progreso: Callable[[int, int], None] | None = None) -> list[Pagina]:
-    """`progreso(hechas, total)` se llama después de cada página analizada (para la ventana)."""
+                      progreso: Callable[[int, int], None] | None = None,
+                      detener: Callable[[], bool] | None = None) -> list[Pagina]:
+    """`progreso(hechas, total)` se llama después de cada página analizada (para la ventana).
+    Si `detener()` da verdadero, se corta entre hoja y hoja con `Detenido` (lo leído queda en la caché)."""
     pendientes, resultados = [], {}
     for e in entradas:
         for i in range(e.paginas):
@@ -205,18 +224,25 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
         procesos = max(1, min(cfg.procesos, os.cpu_count() or 1))
         try:
             if procesos > 1 and len(pendientes) > 1:
+                ex = ProcessPoolExecutor(procesos, mp_context=mp.get_context("spawn"))
                 try:
-                    with ProcessPoolExecutor(procesos, mp_context=mp.get_context("spawn")) as ex:
-                        for f in as_completed([ex.submit(_trabajo, t) for t in pendientes]):
-                            guardar(f.result())
+                    for f in as_completed([ex.submit(_trabajo, t) for t in pendientes]):
+                        guardar(f.result())
+                        _revisar(detener)
+                    ex.shutdown(wait=True)
+                except Detenido:
+                    ex.shutdown(wait=False, cancel_futures=True)  # no espera las hojas que quedaban
+                    raise
                 except BrokenProcessPool:
+                    ex.shutdown(wait=False, cancel_futures=True)
                     # Un proceso se cayó (memoria, antivirus, una hoja que rompe el lector...). Lo que ya
                     # se leyó queda; lo que falta se hace de a una hoja para encontrar la culpable.
                     faltan = [t for t in pendientes if _clave(t) not in resultados]
                     aviso(f"Un lector se cerró de golpe; se siguen las {len(faltan)} hojas que faltan de a una.")
-                    _de_a_una(faltan, guardar, aviso)
+                    _de_a_una(faltan, guardar, aviso, detener)
             else:
                 for t in pendientes:
+                    _revisar(detener)
                     guardar(_trabajo(t))
         finally:
             if cache:

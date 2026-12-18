@@ -47,3 +47,21 @@ def test_un_error_comun_no_frena_la_tanda(tmp_path):
     t = (str(tmp_path / "no_existe.pdf"), 0, "no_existe.pdf", "h", "", _cfg(1))
     p = escaneo._trabajo(t)
     assert p.tipo == "desconocido" and getattr(p, "fallida", False)
+
+
+@pytest.mark.parametrize("procesos", [1, 2])
+def test_detener_corta_y_lo_leido_queda_en_la_cache(monkeypatch, entradas, tmp_path, procesos):
+    monkeypatch.setattr(escaneo, "_trabajo", ayuda_proceso_caido.trabajo_bien)
+    entradas[0].paginas = 8
+    hechas = []
+    cache = escaneo.Cache(tmp_path / "cache.json")
+    with pytest.raises(escaneo.Detenido):
+        escaneo.analizar_entradas(entradas, _cfg(procesos), cache, aviso=lambda _: None,
+                                  progreso=lambda h, tot: hechas.append(h), detener=lambda: len(hechas) >= 2)
+    guardadas = escaneo.Cache(tmp_path / "cache.json").datos
+    assert 2 <= len(guardadas) < 8
+    # al seguir, las ya leídas no se vuelven a leer
+    hechas.clear()
+    paginas = escaneo.analizar_entradas(entradas, _cfg(procesos), escaneo.Cache(tmp_path / "cache.json"),
+                                        aviso=lambda _: None, progreso=lambda h, tot: hechas.append(tot))
+    assert len(paginas) == 8 and hechas[0] == 8 - len(guardadas)

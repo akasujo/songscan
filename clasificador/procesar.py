@@ -16,7 +16,7 @@ from . import tango
 from .catalogo import cargar_catalogo, firma_de_tipo, firmas_catalogo
 from .clientes import Directorio, completar_clientes, nombres_aprendidos
 from .config import Config
-from .escaneo import Cache, Entrada, analizar_entradas, listar
+from .escaneo import Cache, Detenido, Entrada, analizar_entradas, listar
 from .exportar import POR_DIA, exportar
 from .reportar import escribir_indice, escribir_leeme, escribir_log, fila_grupo
 from . import agregados, correcciones
@@ -61,7 +61,8 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
                   aviso: Callable[[str], None] = print,
                   progreso: Callable[[int, int], None] | None = None,
                   entradas: list[Entrada] | None = None, nombre: str | None = None,
-                  espera_min: float = 0, memo: dict | None = None) -> tuple[Resultado | None, Path]:
+                  espera_min: float = 0, memo: dict | None = None,
+                  detener: Callable[[], bool] | None = None) -> tuple[Resultado | None, Path]:
     """Procesa un lote.
 
     Normalmente el lote es la carpeta `entrada` entera. Para los lotes por día, `entradas` trae los
@@ -101,7 +102,9 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         return None, destino
 
     cache = Cache(salida / ".cache_analisis.json", firmas)
-    paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso)
+    paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso, detener)
+    if detener and detener():  # antes de tocar la salida: la tanda queda como estaba
+        raise Detenido("Procesamiento detenido por el usuario.")
     datos_corr = correcciones.leer(salida)
     if correcciones.aplicar(paginas, datos_corr):
         aviso("  Se aplicaron correcciones hechas a mano.")
