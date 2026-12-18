@@ -193,3 +193,13 @@ invalidar la caché.
   `app.py` (TEXTO, BORDE, acento VERDE, estados suaves), superficies blancas con borde fino y esquinas de 10-16,
   pestañas de empresa con subrayado, tarjetas de números blancas con un punto de color (la elegida se pinta),
   tabla más aireada sin borde del tema. «Sin documentos» ya no pinta la fila de amarillo (es lo normal).
+- Dos estilos de ventana (1.13, el usuario eligió dos de cuatro maquetas y pidió poder pasar de uno al otro):
+  «Grande» y «Cálido», en `clasificador/temas.py` (sin tkinter; `tests/test_temas.py` controla que todo pase
+  contraste 4.5:1). Los colores de `app.py` son variables del módulo que pone `_aplicar_tema` (VERDE = acento,
+  OK = «todo bien»); `_t()` agranda la letra en «Grande». `LATERAL_ARMADO` («Cálido») arma barra lateral con
+  tandas y secciones y el avance abajo; «Grande», secciones arriba y el avance arriba en oscuro. El cambio
+  (`App._cambiar_estilo`) destruye y rearma la ventana sin tocar el proceso en curso (conserva la tanda
+  elegida; los cuadros abiertos quedan). Guardado en preferencias.json («estilo»). Recuadro «Leyendo ahora»
+  (`_armar_banner`, `_pintar_banner`: hoja, facturas encontradas, tiempo que falta, Detener) y «Para mirar»
+  (`_pintar_para_mirar`: hasta 2 casos, 1 en pantallas bajas, con Corregir y Ver PDF). Pantalla baja o angosta
+  (`_bajo`, `_angosto`): tarjetas de números en una línea y columnas más finas. Sin emojis en los botones.

@@ -32,7 +32,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import customtkinter as ctk
 
-from . import __version__, correcciones, reclamos, resumen, tango
+from . import __version__, correcciones, reclamos, resumen, tango, temas
 from .buscar import coincide
 from .clientes import Directorio
 from .en_vivo import Vista
@@ -62,30 +62,45 @@ ESPERA = 15          # segundos sin cambios antes de procesar (el escáner puede
 INTERVALO_MS = 5000  # cada cuánto se revisa la carpeta de escaneos
 FUENTE = "Segoe UI"
 
-# Paleta (v1.12: más clara y moderna): fondo gris muy suave, superficies blancas con borde fino,
-# un solo color de acento (verde) y colores de estado suaves.
-VERDE, VERDE_OSC, VERDE_CLARO = "#15803d", "#166534", "#ecfdf3"
-AMARILLO, AMARILLO_CLARO = "#b45309", "#fff7e6"
-ROJO, ROJO_CLARO = "#dc2626", "#fef2f2"
-AZUL, AZUL_CLARO = "#2563eb", "#eff6ff"
-GRIS, GRIS_CLARO, FONDO = "#6b7280", "#f1f3f5", "#f4f6f8"
-VIOLETA, VIOLETA_CLARO = "#7c3aed", "#f5f3ff"
-TEXTO, BORDE, VERDE_BORDE = "#111827", "#e5e7eb", "#bbf7d0"
+# Paleta: la pone el estilo elegido (clasificador/temas.py, «Grande» o «Cálido»). Son variables del módulo
+# para que todo lo que se arma después (ventana y cuadros) tome los colores del estilo vigente.
+# VERDE es el color de acento (en «Cálido» es terracota); OK es el de «todo bien».
+# (los valores reales los pone _aplicar_tema)
+FONDO = BLANCO = LATERAL = TEXTO = GRIS = GRIS_CLARO = BORDE = VERDE = VERDE_OSC = VERDE_CLARO = VERDE_BORDE = SELECCION = OK = OK_CLARO = AMARILLO = AMARILLO_CLARO = ROJO = ROJO_CLARO = ROJO_OSC = AZUL = AZUL_CLARO = VIOLETA = VIOLETA_CLARO = BANNER = BANNER_TEXTO = BANNER_SUB = BANNER_BARRA = BANNER_PISTA = BANNER_BOTON = BANNER_BOTON_TEXTO = PILL = PILL_TEXTO = FUENTE_TITULO = PESO_TITULO = LETRA = RADIO = LATERAL_ARMADO = None
+ESTILO = temas.POR_DEFECTO
+ESTADOS: dict[str, tuple[str, str, str]] = {}  # estado de una tanda -> (texto, color de texto, color de fondo)
 
-# estado de una tanda -> (texto de la etiqueta, color de texto, color de fondo)
-ESTADOS = {
-    "vacia": ("Sin PDF", GRIS, GRIS_CLARO),
-    "esperando": ("Recibiendo archivos…", AZUL, AZUL_CLARO),
-    "pendiente": ("Sin procesar", AMARILLO, AMARILLO_CLARO),
-    "en_cola": ("En espera", AZUL, AZUL_CLARO),
-    "ocupado": ("Esperando otro proceso", AZUL, AZUL_CLARO),
-    "procesando": ("Procesando…", "#ffffff", AZUL),
-    "lista": ("Lista", VERDE, VERDE_CLARO),
-    "problemas": ("Lista · revisar", ROJO, ROJO_CLARO),
-    "sin_nuevos": ("Archivos repetidos", GRIS, GRIS_CLARO),
-    "error": ("Error", "#ffffff", ROJO),
-    "detenida": ("Detenida", AMARILLO, AMARILLO_CLARO),
-}
+
+def _aplicar_tema(nombre: str | None) -> None:
+    global ESTILO, ESTADOS
+    ESTILO = temas.clave(nombre)
+    t = temas.tema(ESTILO)
+    globals().update({k: v for k, v in t.items() if k.isupper()})
+    ESTADOS = {
+        "vacia": ("Sin PDF", GRIS, GRIS_CLARO),
+        "esperando": ("Recibiendo archivos…", AZUL, AZUL_CLARO),
+        "pendiente": ("Sin procesar", AMARILLO, AMARILLO_CLARO),
+        "en_cola": ("En espera", AZUL, AZUL_CLARO),
+        "ocupado": ("Esperando otro proceso", AZUL, AZUL_CLARO),
+        "procesando": ("Procesando…", "#ffffff", AZUL),
+        "lista": ("Lista", OK, OK_CLARO),
+        "problemas": ("Para mirar", AMARILLO, AMARILLO_CLARO),
+        "sin_nuevos": ("Archivos repetidos", GRIS, GRIS_CLARO),
+        "error": ("Error", "#ffffff", ROJO),
+        "detenida": ("Detenida", AMARILLO, AMARILLO_CLARO),
+    }
+
+
+def _t(tamano: int) -> int:
+    """Tamaño de letra según el estilo («Grande» agranda un poco todo)."""
+    return round(tamano * LETRA)
+
+
+def _titulo_f(tamano: int) -> tuple:
+    return (FUENTE_TITULO, _t(tamano), PESO_TITULO) if PESO_TITULO != "normal" else (FUENTE_TITULO, _t(tamano))
+
+
+_aplicar_tema(temas.POR_DEFECTO)
 
 COLUMNAS = (  # (columna de indice.csv, título, ancho)
     ("numero", "Factura", 150), ("cliente", "Cliente", 215), ("sucursal", "Sucursal", 140),
@@ -242,6 +257,7 @@ class App(*Base):
     _firma_tango = _de_empresa("_firma_tango", "firma_tango")
 
     def __init__(self):
+        _aplicar_tema(_leer_json(PREFERENCIAS).get("estilo"))
         super().__init__(fg_color=FONDO)
         self.dnd = False
         if TkinterDnD:
@@ -347,233 +363,394 @@ class App(*Base):
         if nivel == self._nivel_ancho or not hasattr(self, "_botones_tanda"):
             return
         self._nivel_ancho = nivel
-        self.lbl_titulo.configure(text=TITULO,
-                                  font=(FUENTE, 20 if nivel == 0 else 18, "bold"))
-        if nivel == 2:
-            self.lbl_version.pack_forget()
-        elif not self.lbl_version.winfo_manager():
-            self.lbl_version.pack(side="left", pady=(8, 0), after=self.lbl_titulo)
-        for b, texto, medio, corto, ancho_b in self._adaptables:
-            if nivel == 0:
-                b.configure(text=texto, width=ancho_b)
-            elif nivel == 1:
-                b.configure(text=medio, width=min(ancho_b, 105))
-            else:
-                b.configure(text=medio, width=min(ancho_b, 92), font=(FUENTE, 12))
-        self.sw_auto.configure(text="Procesar automáticamente" if nivel == 0 else "Automático")
+        self.lbl_titulo.configure(font=_titulo_f(22 if nivel == 0 else 19))
+        if not LATERAL_ARMADO:
+            if nivel == 2:
+                self.lbl_version.pack_forget()
+            elif not self.lbl_version.winfo_manager():
+                self.lbl_version.pack(side="left", pady=(6, 0), after=self.lbl_titulo)
+        for b, texto, medio, ancho_b in self._adaptables:
+            b.configure(text=texto if nivel == 0 else medio, width=ancho_b if nivel == 0 else 80,
+                        font=(FUENTE, _t(13 if nivel < 2 else 12)))
+        self.sw_auto.configure(text="Automático" if LATERAL_ARMADO or nivel == 2 else "Procesar automáticamente")
         for b, texto, corto in self._botones_tanda:
             b.configure(text=texto if nivel < 2 else corto, width=100 if nivel < 2 else 76)
 
     def _estilo_tabla(self) -> None:
         st = ttk.Style(self)
         st.theme_use("clam")
-        f = tkfont.Font(family=FUENTE, size=10)
-        alto = int(f.metrics("linespace") * 2.2)
-        st.configure("F.Treeview", font=(FUENTE, 10), rowheight=alto, background="white", foreground=TEXTO,
-                     fieldbackground="white", borderwidth=0, relief="flat")
+        f = tkfont.Font(family=FUENTE, size=_t(10))
+        alto = int(f.metrics("linespace") * 2.3)
+        st.configure("F.Treeview", font=(FUENTE, _t(10)), rowheight=alto, background=BLANCO, foreground=TEXTO,
+                     fieldbackground=BLANCO, borderwidth=0, relief="flat")
         st.layout("F.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])  # sin el borde del tema
-        st.configure("F.Treeview.Heading", font=(FUENTE, 9, "bold"), background="white",
-                     foreground=GRIS, relief="flat", borderwidth=0, padding=(8, 8))
-        st.map("F.Treeview", background=[("selected", "#dcfce7")], foreground=[("selected", TEXTO)])
+        st.configure("F.Treeview.Heading", font=(FUENTE, _t(9), "bold"), background=BLANCO,
+                     foreground=GRIS, relief="flat", borderwidth=0, padding=(8, 9))
+        st.map("F.Treeview", background=[("selected", SELECCION)], foreground=[("selected", TEXTO)])
         st.map("F.Treeview.Heading", background=[("active", GRIS_CLARO)])
 
+    def _boton(self, padre, texto: str, cmd, *, primario: bool = False, ancho: int = 100, alto: int = 34,
+               chico: bool = False, **kw) -> ctk.CTkButton:
+        """Botón con el aspecto del estilo: primario (color de acento) o claro con borde fino."""
+        base = dict(text=texto, width=_t(ancho), height=_t(alto), corner_radius=max(8, RADIO - 6),
+                    font=(FUENTE, _t(11 if chico else 12), "bold" if primario else "normal"), command=cmd)
+        if primario:
+            base.update(fg_color=VERDE, hover_color=VERDE_OSC, text_color="#ffffff")
+        else:
+            base.update(fg_color=BLANCO, hover_color=GRIS_CLARO, text_color=TEXTO, border_width=1,
+                        border_color=BORDE)
+        base.update(kw)
+        return ctk.CTkButton(padre, **base)
+
     def _armar(self) -> None:
-        # --- encabezado ---
-        cab = ctk.CTkFrame(self, fg_color="white", corner_radius=0, height=62)
-        cab.pack(fill="x")
-        cab.pack_propagate(False)
-        logo = ctk.CTkLabel(cab, text="S", width=34, height=34, corner_radius=10, fg_color=VERDE,
-                            text_color="white", font=(FUENTE, 18, "bold"))
-        logo.pack(side="left", padx=(18, 10))
-        self.lbl_titulo = ctk.CTkLabel(cab, text=TITULO, text_color=TEXTO, font=(FUENTE, 20, "bold"))
-        self.lbl_titulo.pack(side="left", padx=(0, 6))
-        self.lbl_version = ctk.CTkLabel(cab, text=f"v{__version__}", text_color=GRIS, font=(FUENTE, 11))
-        self.lbl_version.pack(side="left", pady=(8, 0))
-        # (botón, texto completo, texto corto, ancho completo, ancho corto): en pantallas chicas se acortan.
-        self._adaptables: list[tuple] = []
+        lateral = LATERAL_ARMADO
+        esc = self._escala()
+        self._bajo = self.winfo_screenheight() / esc < 700     # pantalla baja: todo más compacto
+        self._angosto = self.winfo_screenwidth() / esc < 1200  # pantalla angosta: columnas más finas
+        self._adaptables: list[tuple] = []  # (botón, texto completo, texto medio, ancho): se acortan en pantallas chicas
         self._nivel_ancho = None
-        for texto, corto, ancho, cmd, pad in (("⚙  Carpetas", "⚙", 110, self._configurar, 14),
-                                              ("📨  Reclamos", "📨", 120, self._reclamos, (0, 10)),
-                                              ("📊  Resumen mensual", "📊", 150, self._resumen_mensual, 0),
-                                              ("🧠  Enseñar documentos", "🧠", 170, self._ensenar, (0, 10))):
-            b = ctk.CTkButton(cab, text=texto, width=ancho, height=34, corner_radius=10, fg_color="white",
-                              text_color=TEXTO, border_width=1, border_color=BORDE, hover_color=GRIS_CLARO,
-                              font=(FUENTE, 12), command=cmd)
-            b.pack(side="right", padx=pad)
-            medio = texto.replace("Resumen mensual", "Resumen").replace("Enseñar documentos", "Enseñar")
-            self._adaptables.append((b, texto, medio, corto, ancho))
-        self.sw_auto = ctk.CTkSwitch(cab, text="Procesar automáticamente", variable=self.auto,
-                                     text_color=TEXTO, font=(FUENTE, 12), progress_color=VERDE,
-                                     command=self._cambio_auto)
-        self.sw_auto.pack(side="right", padx=10)
+        secciones = (("Carpetas", "Carpetas", 100, self._configurar),
+                     ("Reclamos", "Reclamos", 100, self._reclamos),
+                     ("Resumen mensual", "Resumen", 140, self._resumen_mensual),
+                     ("Enseñar documentos", "Enseñar", 160, self._ensenar))
+
+        if lateral:  # «Cálido»: barra lateral a todo lo alto, a la derecha el contenido
+            izq = self.izq = ctk.CTkFrame(self, fg_color=LATERAL, corner_radius=0, width=272)
+            izq.pack(side="left", fill="y")
+            izq.pack_propagate(False)
+            ctk.CTkFrame(self, fg_color=BORDE, corner_radius=0, width=1).pack(side="left", fill="y")
+            principal = ctk.CTkFrame(self, fg_color=FONDO, corner_radius=0)
+            principal.pack(side="left", fill="both", expand=True)
+        else:
+            principal = self
+
+        # --- encabezado ---
+        cab = ctk.CTkFrame(principal, fg_color=FONDO, corner_radius=0, height=_t(70))
+        cab.pack(fill="x", padx=(28 if lateral else 22), pady=(14, 4))
+        cab.pack_propagate(False)
+        if lateral:
+            titulo_padre = ctk.CTkFrame(izq, fg_color="transparent")
+            titulo_padre.pack(fill="x", padx=18, pady=(20, 10))
+        else:
+            titulo_padre = cab
+        self.lbl_titulo = ctk.CTkLabel(titulo_padre, text=TITULO, text_color=TEXTO, font=_titulo_f(22))
+        self.lbl_titulo.pack(side="left", padx=(0, 8))
+        self.lbl_version = ctk.CTkLabel(titulo_padre, text=f"v{__version__}", text_color=GRIS, font=(FUENTE, _t(11)))
+        self.lbl_version.pack(side="left", pady=(6, 0))
+
+        # pestañas de empresa (Song / CALS): pastillas dentro de un riel
+        self.pestanas: dict[str, ctk.CTkButton] = {}
+        if len(self.empresas) > 1:
+            riel = ctk.CTkFrame(izq if lateral else cab, fg_color=GRIS_CLARO, corner_radius=RADIO - 2)
+            if lateral:
+                riel.pack(fill="x", padx=16, pady=(4, 10))
+            else:
+                riel.pack(side="left", padx=(16, 0))
+            for e in self.empresas.values():
+                b = ctk.CTkButton(riel, text=e.nombre, width=96 if not lateral else 10, height=_t(36),
+                                  corner_radius=RADIO - 5, fg_color="transparent", hover_color=BORDE,
+                                  font=(FUENTE, _t(13), "bold"), command=lambda x=e: self._cambiar_empresa(x))
+                b.pack(side="left", padx=3, pady=3, fill="x" if lateral else None, expand=lateral)
+                self.pestanas[e.clave] = b
+            self._pintar_pestanas()
+
         # Buscador general: en todas las tandas, por factura, remito, parte, RECADV, OC, cliente…
         self.caja_global = ctk.CTkEntry(
-            cab, height=38, font=(FUENTE, 13), corner_radius=19, border_width=1, border_color=BORDE,
-            fg_color=GRIS_CLARO, text_color=TEXTO,
-            placeholder_text="🔎  Buscar en todas las tandas: factura, remito, parte, RECADV, OC, cliente…")
-        self.caja_global.pack(side="left", fill="x", expand=True, padx=(20, 20))
+            cab, height=_t(42), font=(FUENTE, _t(13)), corner_radius=RADIO - 2, border_width=1, border_color=BORDE,
+            fg_color=BLANCO, text_color=TEXTO,
+            placeholder_text="Buscar en todas las tandas: factura, cliente, OC, remito, parte…")
         self.caja_global.bind("<Return>", lambda e: self._buscar_global())
         self.caja_global.bind("<KeyRelease>", self._tecla_global)
         self.caja_global.bind("<Escape>", lambda e: self._cerrar_busqueda())
 
-        # --- pestañas de empresa (Song / CALS) ---
-        self.pestanas: dict[str, tuple] = {}
-        if len(self.empresas) > 1:
-            barra_emp = ctk.CTkFrame(self, fg_color="white", corner_radius=0, height=40)
-            barra_emp.pack(fill="x")
-            barra_emp.pack_propagate(False)
-            for e in self.empresas.values():
-                caja = ctk.CTkFrame(barra_emp, fg_color="transparent", corner_radius=0, width=104)
-                caja.pack(side="left", padx=(18 if not self.pestanas else 4, 4), fill="y")
-                caja.pack_propagate(False)
-                b = ctk.CTkButton(caja, text=e.nombre, width=96, height=34, corner_radius=8, fg_color="transparent",
-                                  hover_color=GRIS_CLARO, font=(FUENTE, 13, "bold"),
-                                  command=lambda x=e: self._cambiar_empresa(x))
-                b.pack(side="top", fill="x")
-                raya = ctk.CTkFrame(caja, height=3, corner_radius=2, fg_color=VERDE)
-                raya.pack(side="bottom", fill="x", padx=10)
-                self.pestanas[e.clave] = (b, raya)
-            self._pintar_pestanas()
-        ctk.CTkFrame(self, fg_color=BORDE, corner_radius=0, height=1).pack(fill="x")  # línea bajo el encabezado
+        # selector de estilo
+        nombres = {k: v["nombre"] for k, v in temas.TEMAS.items()}
+        self.sel_estilo = ctk.CTkSegmentedButton(
+            cab, values=list(nombres.values()), command=self._cambiar_estilo,
+            font=(FUENTE, _t(12)), height=_t(32), corner_radius=RADIO - 4, fg_color=GRIS_CLARO,
+            selected_color=BLANCO, selected_hover_color=BLANCO, unselected_color=GRIS_CLARO,
+            unselected_hover_color=BORDE, text_color=TEXTO)
+        self.sel_estilo.set(nombres[ESTILO])
 
-        cuerpo = ctk.CTkFrame(self, fg_color="transparent")
-        cuerpo.pack(fill="both", expand=True, padx=14, pady=(12, 6))
+        if lateral:
+            self.sel_estilo.pack(side="right", padx=(12, 0))
+            self.caja_global.pack(side="left", fill="x", expand=True)
+        else:
+            self.sel_estilo.pack(side="right", padx=(10, 0))
+            for texto, medio, ancho, cmd in reversed(secciones):
+                b = ctk.CTkButton(cab, text=texto, width=ancho, height=_t(40), corner_radius=RADIO - 6,
+                                  fg_color="transparent", hover_color=GRIS_CLARO, text_color=TEXTO,
+                                  font=(FUENTE, _t(13)), command=cmd)
+                b.pack(side="right", padx=1)
+                self._adaptables.append((b, texto, medio, ancho))
+            self.caja_global.pack(side="left", fill="x", expand=True, padx=(18, 14))
+
+        cuerpo = ctk.CTkFrame(principal, fg_color="transparent")
+        cuerpo.pack(fill="both", expand=True, padx=(28 if lateral else 22), pady=(6, 6))
         cuerpo.grid_columnconfigure(1, weight=1)
         cuerpo.grid_rowconfigure(0, weight=1)
 
-        # --- columna izquierda: zona para soltar + tandas ---
-        izq = self.izq = ctk.CTkFrame(cuerpo, fg_color="transparent", width=330)
-        izq.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
-        izq.grid_propagate(False)
-        izq.grid_rowconfigure(2, weight=1)
-        izq.grid_columnconfigure(0, weight=1)
+        # --- tandas: columna izquierda («Grande») o barra lateral («Cálido») ---
+        if not lateral:
+            izq = self.izq = ctk.CTkFrame(cuerpo, fg_color="transparent", width=270 if self._angosto else 330)
+            izq.grid(row=0, column=0, sticky="nsw", padx=(0, 18))
+            izq.grid_propagate(False)
+            izq.pack_propagate(False)
+        pad = 16 if lateral else 0
 
         self.zona = ctk.CTkFrame(izq, fg_color=VERDE_CLARO, border_width=1, border_color=VERDE_BORDE,
-                                 corner_radius=16)
-        self.zona.grid(row=0, column=0, sticky="ew")
-        ctk.CTkLabel(self.zona, text="⬆", width=44, height=44, corner_radius=22, fg_color="white",
-                     text_color=VERDE, font=(FUENTE, 20, "bold")).pack(pady=(16, 0))
-        ctk.CTkLabel(self.zona, text=("Arrastrá acá los PDF escaneados\no una carpeta entera" if self.dnd
-                                      else "Agregá los PDF escaneados"),
-                     font=(FUENTE, 14, "bold"), text_color=TEXTO).pack(pady=(8, 8))
+                                 corner_radius=RADIO)
+        self.zona.pack(fill="x", padx=pad, pady=(0, 4))
+        if not lateral:  # en «Cálido» se suelta en cualquier parte de la ventana: sin cartel
+            ctk.CTkLabel(self.zona, text=("Arrastrá acá los PDF escaneados" if self.dnd else "Agregá los PDF escaneados"),
+                         font=(FUENTE, _t(13), "bold"), text_color=TEXTO, wraplength=230).pack(pady=(14, 8), padx=14)
+        else:
+            ctk.CTkFrame(self.zona, fg_color="transparent", height=4).pack()
         fila = ctk.CTkFrame(self.zona, fg_color="transparent")
-        fila.pack(fill="x", padx=16)
-        ctk.CTkLabel(fila, text="Tanda:", font=(FUENTE, 12), text_color=GRIS).pack(side="left")
-        ctk.CTkEntry(fila, textvariable=self.nombre_tanda, font=(FUENTE, 12), height=32, corner_radius=8,
-                     border_width=1, border_color=BORDE, fg_color="white").pack(
-            side="left", fill="x", expand=True, padx=(6, 0))
+        fila.pack(fill="x", padx=14)
+        ctk.CTkLabel(fila, text="Tanda:", font=(FUENTE, _t(12)), text_color=GRIS).pack(side="left")
+        ctk.CTkEntry(fila, textvariable=self.nombre_tanda, font=(FUENTE, _t(12)), height=_t(32),
+                     corner_radius=max(8, RADIO - 6), border_width=1, border_color=BORDE, fg_color=BLANCO,
+                     text_color=TEXTO).pack(side="left", fill="x", expand=True, padx=(6, 0))
         botones = ctk.CTkFrame(self.zona, fg_color="transparent")
-        botones.pack(fill="x", padx=16, pady=(8, 14))
-        ctk.CTkButton(botones, text="Elegir archivos…", fg_color=VERDE, hover_color=VERDE_OSC, corner_radius=10,
-                      font=(FUENTE, 12, "bold"), height=36, command=self._elegir_archivos).pack(
+        botones.pack(fill="x", padx=14, pady=(8, 12))
+        self._boton(botones, "+ Nueva tanda" if lateral else "Elegir archivos", self._elegir_archivos, primario=True, ancho=10, alto=36).pack(
             side="left", fill="x", expand=True, padx=(0, 4))
-        ctk.CTkButton(botones, text="Elegir carpeta…", fg_color="white", text_color=VERDE, border_width=1,
-                      border_color=VERDE_BORDE, hover_color="#f0fdf4", font=(FUENTE, 12, "bold"), height=36,
-                      corner_radius=10,
-                      command=self._elegir_carpeta_tanda).pack(side="left", fill="x", expand=True, padx=(4, 0))
-
-        # Cuenta corriente de Tango (Excel exportado, solo lectura)
-        self.caja_tango = ctk.CTkFrame(izq, fg_color="white", corner_radius=12, border_width=1, border_color=BORDE)
-        self.caja_tango.grid(row=3, column=0, sticky="ew", pady=(10, 0))
-        self.lbl_tango = ctk.CTkLabel(self.caja_tango, text="", font=(FUENTE, 11), justify="left", anchor="w",
-                                      wraplength=200)
-        self.lbl_tango.pack(side="left", fill="x", expand=True, padx=(12, 4), pady=8)
-        ctk.CTkButton(self.caja_tango, text="Cargar Excel…", width=96, height=30, fg_color="white", corner_radius=8,
-                      text_color=VERDE, border_width=1, border_color=VERDE_BORDE, hover_color=VERDE_CLARO,
-                      command=self._elegir_tango).pack(side="right", padx=8)
-        self._mostrar_tango()
+        self._boton(botones, "Carpeta", self._elegir_carpeta_tanda, ancho=10, alto=36,
+                    text_color=VERDE, border_color=VERDE_BORDE).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
         cab_t = ctk.CTkFrame(izq, fg_color="transparent")
-        cab_t.grid(row=1, column=0, sticky="ew", pady=(14, 4))
-        ctk.CTkLabel(cab_t, text="TANDAS", font=(FUENTE, 11, "bold"), text_color=GRIS).pack(side="left", padx=(4, 0))
+        cab_t.pack(fill="x", padx=pad + 2, pady=(14, 2))
+        ctk.CTkLabel(cab_t, text="Tandas", font=_titulo_f(15), text_color=TEXTO).pack(side="left")
         ctk.CTkButton(cab_t, text="Abrir escaneos", width=110, height=28, fg_color="transparent", text_color=GRIS,
-                      hover_color=GRIS_CLARO, font=(FUENTE, 11), corner_radius=8,
+                      hover_color=GRIS_CLARO, font=(FUENTE, _t(11)), corner_radius=8,
                       command=lambda: _abrir(self.madre)).pack(side="right")
-        self.lista = ctk.CTkScrollableFrame(izq, fg_color="transparent")
-        self.lista.grid(row=2, column=0, sticky="nsew")
-        self.lista_vacia = ctk.CTkLabel(self.lista, text="Todavía no hay tandas.", text_color=GRIS,
-                                        font=(FUENTE, 12))
 
-        # --- columna derecha: resultado ---
-        self.der = ctk.CTkFrame(cuerpo, fg_color="white", corner_radius=16, border_width=1, border_color=BORDE)
-        self.der.grid(row=0, column=1, sticky="nsew")
+        # lo de abajo de la columna se acomoda antes que la lista, para que nunca quede tapado
+        abajo = ctk.CTkFrame(izq, fg_color="transparent")
+        abajo.pack(side="bottom", fill="x", padx=pad, pady=(6, 14 if lateral else 0))
+        if lateral:
+            ctk.CTkFrame(abajo, fg_color=BORDE, corner_radius=0, height=1).pack(fill="x", pady=(0, 6))
+            nav = ctk.CTkFrame(abajo, fg_color="transparent")
+            nav.pack(fill="x")
+            nav.grid_columnconfigure((0, 1), weight=1, uniform="nav")
+            for i, (_texto, medio, _ancho, cmd) in enumerate(secciones):  # 2 × 2: deja lugar a las tandas
+                ctk.CTkButton(nav, text=medio, anchor="w", height=_t(32), corner_radius=8, fg_color="transparent",
+                              hover_color=GRIS_CLARO, text_color=TEXTO, font=(FUENTE, _t(13)), width=10,
+                              command=cmd).grid(row=i // 2, column=i % 2, sticky="ew")
+        # Cuenta corriente de Tango (Excel exportado, solo lectura)
+        self.caja_tango = ctk.CTkFrame(abajo, fg_color=BLANCO, corner_radius=RADIO - 4, border_width=1,
+                                       border_color=BORDE)
+        self.caja_tango.pack(fill="x", pady=(8, 0))
+        self.lbl_tango = ctk.CTkLabel(self.caja_tango, text="", font=(FUENTE, _t(11)), justify="left", anchor="w",
+                                      wraplength=150, text_color=TEXTO)
+        self.lbl_tango.pack(side="left", fill="x", expand=True, padx=(12, 4), pady=8)
+        self._boton(self.caja_tango, "Cargar Excel", self._elegir_tango, ancho=96, alto=30, chico=True,
+                    text_color=VERDE, border_color=VERDE_BORDE).pack(side="right", padx=8)
+        self._mostrar_tango()
+        self.sw_auto = ctk.CTkSwitch(cab if lateral else abajo, text="Procesar automáticamente", variable=self.auto,
+                                     text_color=TEXTO, font=(FUENTE, _t(12)), progress_color=VERDE,
+                                     command=self._cambio_auto)
+        if lateral:
+            self.sw_auto.configure(text="Automático")
+            self.sw_auto.pack(side="right", padx=(12, 0), before=self.sel_estilo)
+        else:
+            self.sw_auto.pack(anchor="w", pady=(10, 0), padx=4)
+
+        self.lista = ctk.CTkScrollableFrame(izq, fg_color="transparent")
+        self.lista.pack(fill="both", expand=True, padx=(pad - 4 if lateral else 0, pad - 6 if lateral else 0))
+        self.lista_vacia = ctk.CTkLabel(self.lista, text="Todavía no hay tandas.", text_color=GRIS,
+                                        font=(FUENTE, _t(12)))
+
+        # --- columna derecha: avance + resultado ---
+        col = ctk.CTkFrame(cuerpo, fg_color="transparent")
+        col.grid(row=0, column=1, sticky="nsew")
+        self.der = ctk.CTkFrame(col, fg_color=BLANCO, corner_radius=RADIO + 2, border_width=1, border_color=BORDE)
+        self.der.pack(fill="both", expand=True)
+        self._armar_banner(col)
         self._armar_vacio()
         self._armar_resultado()
         self._armar_busqueda()
         self._mostrar_tanda(None)
 
         # --- barra de estado ---
-        pie = ctk.CTkFrame(self, fg_color="white", corner_radius=0, height=40)
+        pie = ctk.CTkFrame(principal, fg_color=FONDO, corner_radius=0, height=34)
         pie.pack(fill="x", side="bottom")
         pie.pack_propagate(False)
-        ctk.CTkFrame(self, fg_color=BORDE, corner_radius=0, height=1).pack(fill="x", side="bottom")
-        self.lbl_estado = ctk.CTkLabel(pie, text="", font=(FUENTE, 12), text_color=GRIS, anchor="w")
-        self.lbl_estado.pack(side="left", padx=14, fill="x", expand=True)
-        self.barra = ctk.CTkProgressBar(pie, width=260, height=8, corner_radius=4, progress_color=VERDE,
-                                        fg_color=GRIS_CLARO)  # se muestra solo al procesar
+        self.lbl_estado = ctk.CTkLabel(pie, text="", font=(FUENTE, _t(12)), text_color=GRIS, anchor="w")
+        self.lbl_estado.pack(side="left", padx=(28 if lateral else 22), fill="x", expand=True)
+        if not lateral:  # el pie va debajo del cuerpo
+            pie.pack_forget()
+            pie.pack(fill="x", side="bottom", before=cuerpo)
+
+    def _armar_banner(self, col) -> None:
+        """Recuadro de «Leyendo ahora»: arriba y oscuro en «Grande», abajo y flotante en «Cálido»."""
+        lateral = LATERAL_ARMADO
+        b = self.banner = ctk.CTkFrame(col, fg_color=BANNER, corner_radius=RADIO + 6,
+                                       border_width=1 if lateral else 0, border_color=BORDE)
+        izq = ctk.CTkFrame(b, fg_color="transparent")
+        der = ctk.CTkFrame(b, fg_color="transparent")
+        self.lbl_banner_estado = ctk.CTkLabel(izq, text="●  Leyendo ahora", font=(FUENTE, _t(12)),
+                                              text_color=BANNER_SUB, anchor="w")
+        self.lbl_banner_titulo = ctk.CTkLabel(izq, text="", font=_titulo_f(26 if not lateral else 18),
+                                              text_color=BANNER_TEXTO, anchor="w")
+        self.lbl_banner_sub = ctk.CTkLabel(izq, text="", font=(FUENTE, _t(13)), text_color=BANNER_SUB, anchor="w",
+                                           justify="left")
+        self.barra = ctk.CTkProgressBar(der if not lateral else izq, height=12 if not lateral else 5,
+                                        corner_radius=6, progress_color=BANNER_BARRA, fg_color=BANNER_PISTA)
         self.barra.set(0)
-        self.btn_detener = ctk.CTkButton(pie, text="⏹  Detener", width=110, height=30, font=(FUENTE, 12, "bold"),
-                                         corner_radius=10, fg_color=ROJO, hover_color="#b91c1c",
-                                         command=self._detener_proceso)
+        botones = ctk.CTkFrame(der, fg_color="transparent")
+        mas = self._boton(botones, "Agregar más escaneos" if not lateral else "Soltá más PDF", self._elegir_archivos,
+                          ancho=10, alto=40, fg_color=BANNER_BOTON if not lateral else BLANCO,
+                          text_color=BANNER_BOTON_TEXTO if not lateral else TEXTO,
+                          hover_color=BANNER_SUB if not lateral else GRIS_CLARO,
+                          border_width=0 if not lateral else 1)
+        self.btn_detener = self._boton(botones, "Detener", self._detener_proceso, ancho=96, alto=40,
+                                       fg_color="transparent" if not lateral else BANNER_BOTON,
+                                       text_color=BANNER_TEXTO if not lateral else BANNER_BOTON_TEXTO,
+                                       border_color=GRIS if not lateral else BANNER_BOTON,
+                                       hover_color=BANNER_PISTA if not lateral else GRIS)
+        if lateral:
+            izq.pack(side="left", fill="x", expand=True, padx=(20, 12), pady=14)
+            self.lbl_banner_estado.pack(fill="x")
+            self.lbl_banner_sub.pack(fill="x", pady=(2, 6))
+            self.barra.pack(fill="x")
+            der.pack(side="right", padx=(0, 14), pady=14)
+        else:
+            izq.pack(side="left", fill="x", expand=True, padx=(26, 18), pady=20)
+            self.lbl_banner_estado.pack(fill="x")
+            self.lbl_banner_titulo.pack(fill="x")
+            self.lbl_banner_sub.pack(fill="x")
+            der.pack(side="right", fill="x", expand=True, padx=(0, 26), pady=20)
+            self.barra.pack(fill="x", pady=(0, 12))
+        botones.pack(anchor="e" if lateral else "w")
+        mas.pack(side="left", padx=(0, 8))
+        self.btn_detener.pack(side="left")
+
+    def _mostrar_banner(self, si: bool) -> None:
+        if not si:
+            self.banner.pack_forget()
+            return
+        if not self.banner.winfo_manager():
+            if LATERAL_ARMADO:
+                self.banner.pack(side="bottom", fill="x", pady=(12, 0), before=self.der)
+            else:
+                self.banner.pack(side="top", fill="x", pady=(0, 14), before=self.der)
+        self._pintar_banner()
+
+    def _pintar_banner(self) -> None:
+        if not self.trabajando:
+            return
+        e = self.emp_trabajo
+        t = e.tandas.get(self.trabajando) if e else None
+        h, tot = t.progreso if t else (0, 0)
+        nombre = self.trabajando if not e or e is self.visible else f"{e.nombre} · {self.trabajando}"
+        self.lbl_banner_titulo.configure(text=nombre)
+        partes = [f"Hoja {h} de {tot}" if tot else "Preparando las hojas…"]
+        n = len(t.filas) if t else 0
+        if n:
+            partes.append(f"{n} factura{'s' * (n != 1)} encontrada{'s' * (n != 1)}")
+        transcurrido = time.time() - getattr(self, "_inicio_proceso", time.time())
+        if tot and h >= 3 and transcurrido > 5 and h < tot:
+            falta = transcurrido / h * (tot - h)
+            partes.append(f"faltan unos {int(falta) + 1} s" if falta < 90 else f"faltan unos {int(falta / 60) + 1} min")
+        texto = " · ".join(partes)
+        if LATERAL_ARMADO:
+            texto = f"{nombre}: {texto}"
+        self.lbl_banner_sub.configure(text=texto)
+        self.barra.set(h / max(tot, 1))
+
+    def _cambiar_estilo(self, valor: str) -> None:
+        """Cambia entre «Grande» y «Cálido» sin cerrar el programa (rearma la ventana; lo que se está
+        procesando sigue)."""
+        nuevo = next((k for k, v in temas.TEMAS.items() if v["nombre"] == valor), ESTILO)
+        if nuevo == ESTILO:
+            return
+        _aplicar_tema(nuevo)
+        self._guardar_preferencias()
+        for e in self.empresas.values():  # las tarjetas de las tandas se arman de nuevo
+            e.tarjetas.clear()
+        self._orden_tarjetas = None
+        consulta = self.caja_global.get()
+        elegida = {e.clave: e.seleccion for e in self.empresas.values()}  # el armado deja todo sin elegir
+        for w in self.winfo_children():
+            if not isinstance(w, ctk.CTkToplevel):  # los cuadros abiertos quedan como estaban
+                w.destroy()
+        self.configure(fg_color=FONDO)
+        self._estilo_tabla()
+        self._armar()
+        for e in self.empresas.values():
+            e.seleccion = elegida[e.clave]
+        self._dibujar_tandas()
+        sel, self.seleccion = self.seleccion, None
+        self._mostrar_tanda(sel if sel in self.tandas else None)
+        if self.trabajando:
+            self._mostrar_banner(True)
+            if self._detener.is_set():
+                self.btn_detener.configure(state="disabled", text="Deteniendo…")
+        if consulta:
+            self.caja_global.insert(0, consulta)
+        self.after(50, self._al_cambiar_tamano)
+        self._estado(f"Estilo «{valor}». Queda guardado para la próxima vez.")
 
     def _armar_vacio(self) -> None:
         self.vacio = ctk.CTkFrame(self.der, fg_color="transparent")
-        circulo = ctk.CTkFrame(self.vacio, width=84, height=84, corner_radius=42, fg_color=GRIS_CLARO)
-        circulo.pack(pady=(120, 14))
+        circulo = ctk.CTkFrame(self.vacio, width=84, height=84, corner_radius=42, fg_color=VERDE_CLARO)
+        circulo.pack(pady=(110, 16))
         circulo.pack_propagate(False)
-        ctk.CTkLabel(circulo, text="📄", font=(FUENTE, 32)).place(relx=0.5, rely=0.5, anchor="center")
-        ctk.CTkLabel(self.vacio, text="Elegí una tanda de la izquierda", font=(FUENTE, 18, "bold"),
-                     text_color=TEXTO).pack()
-        ctk.CTkLabel(self.vacio, font=(FUENTE, 13), text_color=GRIS, justify="center",
+        ctk.CTkLabel(circulo, text="PDF", font=(FUENTE, _t(16), "bold"), text_color=VERDE).place(
+            relx=0.5, rely=0.5, anchor="center")
+        ctk.CTkLabel(self.vacio, text="Elegí una tanda", font=_titulo_f(22), text_color=TEXTO).pack()
+        ctk.CTkLabel(self.vacio, font=(FUENTE, _t(13)), text_color=GRIS, justify="center",
                      text="o arrastrá a esta ventana los PDF recién escaneados.\n"
-                          "Se procesan solos y el resultado aparece acá.").pack(pady=6)
+                          "Se procesan solos y el resultado aparece acá.").pack(pady=8)
 
     def _armar_resultado(self) -> None:
         r = self.res = ctk.CTkFrame(self.der, fg_color="transparent")
         top = ctk.CTkFrame(r, fg_color="transparent")
-        top.pack(fill="x", padx=20, pady=(16, 0))
-        self.lbl_tanda = ctk.CTkLabel(top, text="", font=(FUENTE, 21, "bold"), text_color=TEXTO, anchor="w")
+        top.pack(fill="x", padx=22, pady=(18, 0))
+        self.lbl_tanda = ctk.CTkLabel(top, text="", font=_titulo_f(24), text_color=TEXTO, anchor="w")
         self.lbl_tanda.pack(side="left")
-        self.lbl_insignia = ctk.CTkLabel(top, text="", corner_radius=13, font=(FUENTE, 12, "bold"), height=26)
-        self.lbl_insignia.pack(side="left", padx=10)
-        self.btn_corregir = ctk.CTkButton(top, text="✏  Corregir…", width=110, height=34, fg_color=ROJO,
-                                          corner_radius=10, font=(FUENTE, 12, "bold"), hover_color="#b91c1c",
-                                          command=self._corregir)
+        self.lbl_insignia = ctk.CTkLabel(top, text="", corner_radius=13, font=(FUENTE, _t(12), "bold"), height=26)
+        self.lbl_insignia.pack(side="left", padx=12)
+        self.btn_corregir = self._boton(top, "Corregir", self._corregir, primario=True, ancho=100)
         self._botones_tanda = []
         for texto, corto, cmd in (("Rehacer", "Rehacer", self._rehacer),
                                   ("Procesar ahora", "Procesar", self._procesar_ahora),
                                   ("Abrir carpeta", "Carpeta", self._abrir_resultado),
                                   ("Excel", "Excel", self._abrir_indice)):
-            b = ctk.CTkButton(top, text=texto, width=100, height=34, fg_color="white", text_color=TEXTO,
-                              corner_radius=10, border_width=1, border_color=BORDE, hover_color=GRIS_CLARO,
-                              font=(FUENTE, 12), command=cmd)
+            b = self._boton(top, texto, cmd)
             b.pack(side="right", padx=3)
             self._botones_tanda.append((b, texto, corto))
         self.btn_corregir.pack(side="right", padx=3)
-        self.lbl_sub = ctk.CTkLabel(r, text="", font=(FUENTE, 12), text_color=GRIS, anchor="w")
-        self.lbl_sub.pack(fill="x", padx=20, pady=(2, 0))
+        self.lbl_sub = ctk.CTkLabel(r, text="", font=(FUENTE, _t(12)), text_color=GRIS, anchor="w", justify="left")
+        self.lbl_sub.pack(fill="x", padx=22, pady=(2, 0))
 
         tarjetas = ctk.CTkFrame(r, fg_color="transparent")
-        tarjetas.pack(fill="x", padx=14, pady=(12, 6))
+        tarjetas.pack(fill="x", padx=16, pady=(12, 4))
         self.num = {}
         for i, (filtro, titulo, color, fondo) in enumerate((
                 ("Todas", "Facturas", TEXTO, GRIS_CLARO),
-                ("Con documentos", "Con documentos", VERDE, VERDE_CLARO),
-                ("Sin documentos", "Sin documentos", AMARILLO, AMARILLO_CLARO),
-                ("Con problemas", "Con problemas", ROJO, ROJO_CLARO),
-                ("Con diferencias", "Diferencias (¿NC?)", VIOLETA, VIOLETA_CLARO))):
+                ("Con documentos", "Con docs" if self._angosto else "Con documentos", OK, OK_CLARO),
+                ("Sin documentos", "Sin docs" if self._angosto else "Sin documentos", GRIS, GRIS_CLARO),
+                ("Con problemas", "Para mirar", AMARILLO, AMARILLO_CLARO),
+                ("Con diferencias", "Diferencias" if self._angosto else "Diferencias (¿NC?)", VIOLETA,
+                 VIOLETA_CLARO))):
             tarjetas.grid_columnconfigure(i, weight=1)
-            t = ctk.CTkFrame(tarjetas, fg_color="white", corner_radius=14, border_width=1, border_color=BORDE)
+            t = ctk.CTkFrame(tarjetas, fg_color=BLANCO, corner_radius=RADIO - 2, border_width=1, border_color=BORDE)
             t.grid(row=0, column=i, sticky="ew", padx=6)
             fila_t = ctk.CTkFrame(t, fg_color="transparent")
-            fila_t.pack(fill="x", padx=14, pady=(10, 0))
+            fila_t.pack(fill="x", padx=12 if self._angosto else 14, pady=(8, 8) if self._bajo else (10, 0))
             punto = ctk.CTkFrame(fila_t, width=9, height=9, corner_radius=4, fg_color=color)
-            punto.pack(side="left", padx=(0, 8))
-            c = ctk.CTkLabel(fila_t, text=titulo, font=(FUENTE, 12), text_color=GRIS, anchor="w")
+            punto.pack(side="left", padx=(0, 7))
+            c = ctk.CTkLabel(fila_t, text=titulo, font=(FUENTE, _t(12)), text_color=GRIS, anchor="w")
             c.pack(side="left")
-            n = ctk.CTkLabel(t, text="0", font=(FUENTE, 28, "bold"), text_color=TEXTO if filtro == "Todas" else color,
-                             anchor="w")
-            n.pack(fill="x", padx=14, pady=(0, 8))
+            if self._bajo:  # en una sola línea: «● Facturas 3»
+                n = ctk.CTkLabel(fila_t, text="0", font=(FUENTE, _t(15), "bold"), text_color=TEXTO, anchor="e")
+                n.pack(side="right")
+            else:
+                n = ctk.CTkLabel(t, text="0", font=_titulo_f(22), text_color=TEXTO, anchor="w")
+                n.pack(fill="x", padx=14, pady=(0, 6))
             if filtro == "Todas":
                 self.lbl_total = c
             for w in (t, fila_t, punto, n, c):
@@ -581,12 +758,15 @@ class App(*Base):
                 w.configure(cursor="hand2")
             self.num[filtro] = (t, n, fondo, color)
 
-        self.tabs = ctk.CTkTabview(r, fg_color="transparent", segmented_button_selected_color=VERDE,
-                                   segmented_button_selected_hover_color=VERDE_OSC, anchor="w",
+        # «Para mirar»: solo lo que hay que resolver, con su botón
+        self.para_mirar = ctk.CTkFrame(r, fg_color="transparent")
+
+        self.tabs = ctk.CTkTabview(r, fg_color="transparent", segmented_button_selected_color=BLANCO,
+                                   segmented_button_selected_hover_color=BLANCO, anchor="w",
                                    segmented_button_fg_color=GRIS_CLARO, segmented_button_unselected_color=GRIS_CLARO,
                                    segmented_button_unselected_hover_color=BORDE, text_color=TEXTO,
-                                   corner_radius=10)
-        self.tabs.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+                                   corner_radius=RADIO - 4)
+        self.tabs.pack(fill="both", expand=True, padx=16, pady=(0, 12))
         tf = self.tabs.add("Facturas")
         tp = self.tabs.add("Problemas y avisos")
         tr = self.tabs.add("Registro")
@@ -594,33 +774,33 @@ class App(*Base):
         busq = ctk.CTkFrame(tf, fg_color="transparent")
         busq.pack(fill="x", pady=(0, 6))
         # Sin textvariable: así se ve el texto de ayuda del cuadro de búsqueda.
-        self.caja_buscar = ctk.CTkEntry(busq, placeholder_text="🔎  Buscar factura, cliente, sucursal, documento…",
-                                        height=36, font=(FUENTE, 12), corner_radius=10, border_width=1,
-                                        border_color=BORDE, fg_color="white")
+        self.caja_buscar = ctk.CTkEntry(busq, placeholder_text="Buscar en esta tanda: factura, cliente, documento…",
+                                        height=_t(36), font=(FUENTE, _t(12)), corner_radius=RADIO - 6, border_width=1,
+                                        border_color=BORDE, fg_color=BLANCO, text_color=TEXTO)
         self.caja_buscar.pack(side="left", fill="x", expand=True)
         self.caja_buscar.bind("<KeyRelease>", lambda e: (self.buscar.set(self.caja_buscar.get()),
                                                          self._llenar_tabla()))
-        self.lbl_filtro = ctk.CTkLabel(busq, text="", font=(FUENTE, 12), text_color=GRIS)
+        self.lbl_filtro = ctk.CTkLabel(busq, text="", font=(FUENTE, _t(12)), text_color=GRIS)
         self.lbl_filtro.pack(side="left", padx=10)
 
         # El detalle va abajo y se acomoda antes que la tabla, para que nunca quede tapado.
         self.lbl_detalle = ctk.CTkLabel(tf, text="Doble clic en una factura para abrir su PDF.", anchor="w",
-                                        justify="left", font=(FUENTE, 12), text_color=GRIS, wraplength=900)
+                                        justify="left", font=(FUENTE, _t(12)), text_color=GRIS, wraplength=900)
         self.lbl_detalle.pack(side="bottom", fill="x", pady=(6, 0))
 
-        marco = ctk.CTkFrame(tf, fg_color="white", border_width=1, border_color=BORDE, corner_radius=12)
+        marco = ctk.CTkFrame(tf, fg_color=BLANCO, border_width=1, border_color=BORDE, corner_radius=RADIO - 4)
         marco.pack(fill="both", expand=True)
         self.tabla = ttk.Treeview(marco, columns=[c for c, _, _ in COLUMNAS], show="headings", style="F.Treeview")
         for col, titulo, ancho in COLUMNAS:
             self.tabla.heading(col, text=titulo, command=lambda c=col: self._ordenar(c))
             self.tabla.column(col, width=ancho, minwidth=60, anchor="e" if col == "importe" else "w",
                               stretch=col == "motivo")
-        self.tabla.tag_configure("Con problemas", background=ROJO_CLARO)
-        self.tabla.tag_configure("Sin documentos", background="white")  # es lo normal para muchos clientes
-        self.tabla.tag_configure("Con documentos", background="white")
+        self.tabla.tag_configure("Con problemas", background=AMARILLO_CLARO)
+        self.tabla.tag_configure("Sin documentos", background=BLANCO)  # es lo normal para muchos clientes
+        self.tabla.tag_configure("Con documentos", background=BLANCO)
         self.tabla.tag_configure("Nota sola", background=AZUL_CLARO)
         self.tabla.tag_configure("Con diferencias", background=VIOLETA_CLARO)
-        self.tabla.tag_configure("Repetida", background="#f9fafb", foreground="#9ca3af")
+        self.tabla.tag_configure("Repetida", background=FONDO, foreground=GRIS)
         sy = ctk.CTkScrollbar(marco, command=self.tabla.yview)
         sx = ctk.CTkScrollbar(marco, orientation="horizontal", command=self.tabla.xview)
         self.tabla.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
@@ -633,10 +813,67 @@ class App(*Base):
         self.tabla.bind("<Return>", lambda e: self._abrir_pdf())
         self.tabla.bind("<<TreeviewSelect>>", lambda e: self._detalle())
 
-        self.txt_problemas = ctk.CTkTextbox(tp, font=("Consolas", 12), wrap="word")
+        self.txt_problemas = ctk.CTkTextbox(tp, font=("Consolas", _t(12)), wrap="word", fg_color=BLANCO,
+                                            text_color=TEXTO)
         self.txt_problemas.pack(fill="both", expand=True)
-        self.txt_registro = ctk.CTkTextbox(tr, font=("Consolas", 12), wrap="word")
+        self.txt_registro = ctk.CTkTextbox(tr, font=("Consolas", _t(12)), wrap="word", fg_color=BLANCO,
+                                           text_color=TEXTO)
         self.txt_registro.pack(fill="both", expand=True)
+
+    def _pintar_para_mirar(self, t: Tanda | None) -> None:
+        """Arriba de la lista, solo lo que hay que resolver (hasta 2), con «Corregir» y «Ver PDF»."""
+        for w in self.para_mirar.winfo_children():
+            w.destroy()
+        filas = [f for f in (t.filas if t and not t.vivo else []) if _clase(f) == "Con problemas"]
+        if not filas:
+            self.para_mirar.pack_forget()
+            return
+        if not self.para_mirar.winfo_manager():
+            self.para_mirar.pack(fill="x", padx=22, pady=(10, 6), before=self.tabs)
+        cab = ctk.CTkFrame(self.para_mirar, fg_color="transparent")
+        cab.pack(fill="x")
+        ctk.CTkLabel(cab, text=f"Para mirar · {len(filas)}", font=_titulo_f(17), text_color=TEXTO).pack(side="left")
+        if len(filas) > (1 if self.winfo_height() / self._escala() < 820 else 2):
+            ctk.CTkButton(cab, text=f"Ver las {len(filas)}", width=90, height=28, fg_color="transparent",
+                          hover_color=GRIS_CLARO, text_color=VERDE, font=(FUENTE, _t(12), "bold"),
+                          command=lambda: self._filtrar("Con problemas")).pack(side="right")
+        tarjetas = not LATERAL_ARMADO  # «Grande»: tarjetas de color; «Cálido»: una caja blanca con filas
+        cajas = ctk.CTkFrame(self.para_mirar, fg_color="transparent" if tarjetas else BLANCO,
+                             corner_radius=RADIO, border_width=0 if tarjetas else 1, border_color=BORDE)
+        cajas.pack(fill="x", pady=(6, 0))
+        ancho = max(260, int(self.der.winfo_width() / self._escala()) - 330) if self.der.winfo_width() > 1 else 420
+        bajo = self.winfo_height() / self._escala() < 820  # pantalla baja: un aviso, para que se vea la lista
+        for i, f in enumerate(filas[:1 if bajo else 2]):
+            otros = not f.get("numero")
+            color, fondo = (ROJO, ROJO_CLARO) if otros else (AMARILLO, AMARILLO_CLARO)
+            origen = (f.get("archivos_origen") or "").split("|")[0].strip()
+            titulo = f"Fue a Otros · {origen}" if otros else f"{f.get('cliente') or 'Sin cliente'} · {f.get('numero')}"
+            motivo = (f.get("motivo") or "").strip()
+            if len(motivo) > 160:
+                motivo = motivo[:157] + "…"
+            if tarjetas:
+                caja = ctk.CTkFrame(cajas, fg_color=fondo, corner_radius=RADIO - 2, border_width=1, border_color=BORDE)
+                caja.pack(fill="x", pady=(0 if i == 0 else 6, 0))
+            else:
+                if i:
+                    ctk.CTkFrame(cajas, fg_color=BORDE, height=1, corner_radius=0).pack(fill="x", padx=18)
+                caja = ctk.CTkFrame(cajas, fg_color="transparent")
+                caja.pack(fill="x")
+            textos = ctk.CTkFrame(caja, fg_color="transparent")
+            textos.pack(side="left", fill="x", expand=True, padx=(16 if tarjetas else 18, 8), pady=8)
+            ctk.CTkLabel(textos, text=titulo, anchor="w", font=(FUENTE, _t(13), "bold"),
+                         text_color=color if tarjetas else TEXTO).pack(fill="x")
+            ctk.CTkLabel(textos, text=motivo, anchor="w", justify="left", wraplength=ancho,
+                         font=(FUENTE, _t(12)), text_color=GRIS if not tarjetas else TEXTO).pack(fill="x")
+            acciones = ctk.CTkFrame(caja, fg_color="transparent")
+            acciones.pack(side="right", padx=(0, 12))
+            if f.get("ruta_salida") and self.seleccion:
+                ruta = self.salida / self.seleccion / f["ruta_salida"]
+                self._boton(acciones, "Ver PDF", lambda r=ruta: _abrir(r), ancho=76, alto=32,
+                            fg_color=BLANCO).pack(side="right")
+            self._boton(acciones, "Corregir", self._corregir, ancho=86, alto=32,
+                        **({"fg_color": color, "hover_color": TEXTO, "text_color": "#ffffff", "border_width": 0}
+                           if tarjetas else {})).pack(side="right", padx=(0, 6))
 
     # ================= tandas: vigilancia y estado =================
     # ================= empresas (pestañas) =================
@@ -655,12 +892,12 @@ class App(*Base):
         return self.emp is self.visible
 
     def _pintar_pestanas(self) -> None:
-        for clave, (b, raya) in self.pestanas.items():
+        for clave, b in self.pestanas.items():
             e = self.empresas[clave]
             activa = e is self.visible
             ocupada = self.emp_trabajo is e and self.trabajando
-            b.configure(text=e.nombre + ("  ⏳" if ocupada else ""), text_color=VERDE if activa else GRIS)
-            raya.configure(fg_color=VERDE if activa else "white")
+            b.configure(text=e.nombre + ("  ⏳" if ocupada else ""), text_color=PILL_TEXTO if activa else GRIS,
+                        fg_color=PILL if activa else "transparent", hover_color=PILL if activa else BORDE)
 
     def _cambiar_empresa(self, e: Empresa) -> None:
         if e is self.visible:
@@ -815,11 +1052,10 @@ class App(*Base):
         self._actualizar_cabecera()
         if self._se_ve():
             self.txt_registro.delete("1.0", "end")
-        self.barra.set(0)
         self._detener.clear()
-        self.btn_detener.configure(state="normal", text="⏹  Detener")
-        self.btn_detener.pack(side="right", padx=(0, 14))
-        self.barra.pack(side="right", padx=14)
+        self._inicio_proceso = time.time()
+        self.btn_detener.configure(state="normal", text="Detener")
+        self._mostrar_banner(True)
         self._estado(f"⏳  Procesando «{nombre}»…")
         if self._se_ve() and self.seleccion in (None, nombre) and not self.vista_busqueda.winfo_ismapped():
             self._mostrar_tanda(nombre)  # así se ven aparecer las facturas a medida que se leen
@@ -878,6 +1114,7 @@ class App(*Base):
                 t = self.tandas.get(self.trabajando or "")
                 if t and t.vivo:
                     t.filas = t.vivo.filas()
+                    self._pintar_banner()
                     if self._se_ve() and self.seleccion == t.nombre and not self.vista_busqueda.winfo_ismapped():
                         self._refrescar_vivo(t)
         self.after(150, self._revisar_mensajes)
@@ -891,8 +1128,8 @@ class App(*Base):
             if t:
                 t.progreso = (h, tot)
                 self._dibujar_tarjeta(t)
-            self.barra.set(h / max(tot, 1))
-            self._estado(f"⏳  Procesando «{nombre}»: página {h} de {tot}")
+            self._pintar_banner()
+            self._estado(f"Procesando «{nombre}»: página {h} de {tot}")
         elif tipo == "hoja":
             nombre, p = dato
             t = self.tandas.get(nombre)
@@ -929,8 +1166,7 @@ class App(*Base):
             elif resultado != "ok":
                 t0.filas = []
             t0.vivo = None
-        self.barra.pack_forget()
-        self.btn_detener.pack_forget()
+        self._mostrar_banner(False)
         t = self.tandas.get(nombre)
         if t:
             if resultado == "ocupado":  # se reintenta sola en la próxima revisión de la carpeta
@@ -981,7 +1217,7 @@ class App(*Base):
             for n in nombres:  # más recientes arriba
                 self.tarjetas[n]["marco"].pack_forget()
             for n in nombres:
-                self.tarjetas[n]["marco"].pack(fill="x", pady=4, padx=(0, 4))
+                self.tarjetas[n]["marco"].pack(fill="x", pady=2 if LATERAL_ARMADO else 5, padx=(0, 4))
         if orden:
             self.lista_vacia.pack_forget()
         else:
@@ -990,17 +1226,24 @@ class App(*Base):
             self._mostrar_tanda(None)
 
     def _crear_tarjeta(self, t: Tanda) -> None:
-        marco = ctk.CTkFrame(self.lista, fg_color="white", corner_radius=12, border_width=1, border_color=BORDE)
-        nombre = ctk.CTkLabel(marco, text=t.nombre, font=(FUENTE, 13, "bold"), text_color=TEXTO, anchor="w")
-        nombre.pack(fill="x", padx=14, pady=(10, 0))
+        liviana = LATERAL_ARMADO  # en «Cálido» son filas de la barra lateral, sin borde
+        marco = ctk.CTkFrame(self.lista, fg_color="transparent" if liviana else BLANCO,
+                             corner_radius=RADIO - 2, border_width=0 if liviana else 1, border_color=BORDE)
+        arriba = ctk.CTkFrame(marco, fg_color="transparent")
+        arriba.pack(fill="x", padx=12 if liviana else 16, pady=(8 if liviana else 12, 0))
+        nombre = ctk.CTkLabel(arriba, text=t.nombre, font=(FUENTE, _t(13), "normal" if liviana else "bold"),
+                              text_color=TEXTO, anchor="w")
+        nombre.pack(side="left")
         fila = ctk.CTkFrame(marco, fg_color="transparent")
-        fila.pack(fill="x", padx=14, pady=(2, 10))
-        info = ctk.CTkLabel(fila, text="", font=(FUENTE, 11), text_color=GRIS, anchor="w")
-        info.pack(side="left")
-        insignia = ctk.CTkLabel(fila, text="", corner_radius=11, font=(FUENTE, 11, "bold"), height=22)
+        fila.pack(fill="x", padx=12 if liviana else 16, pady=(0, 8 if liviana else 12))
+        insignia = ctk.CTkLabel(fila if liviana else arriba, text="", corner_radius=11, font=(FUENTE, _t(11), "bold"),
+                                height=22)
         insignia.pack(side="right")
-        barra = ctk.CTkProgressBar(marco, height=6, corner_radius=3, progress_color=AZUL, fg_color=GRIS_CLARO)
-        for w in (marco, nombre, fila, info, insignia):
+        info = ctk.CTkLabel(fila, text="", font=(FUENTE, _t(11)), text_color=GRIS, anchor="w")
+        info.pack(side="left")
+        barra = ctk.CTkProgressBar(marco, height=5, corner_radius=3, progress_color=BANNER_BARRA if liviana else AZUL,
+                                   fg_color=BORDE)
+        for w in (marco, arriba, nombre, fila, info, insignia):
             w.bind("<Button-1>", lambda e, n=t.nombre: self._mostrar_tanda(n))
             w.configure(cursor="hand2")
         self.tarjetas[t.nombre] = {"marco": marco, "info": info, "insignia": insignia, "barra": barra}
@@ -1020,10 +1263,17 @@ class App(*Base):
         w["insignia"].configure(text=f"  {texto}  ", text_color=color, fg_color=fondo)
         cuando = datetime.fromtimestamp(t.ultimo_cambio).strftime("%d/%m %H:%M") if t.ultimo_cambio else ""
         facturas = f" · {_cantidades(t.filas)}" if t.estado in ("lista", "problemas") else ""
-        w["info"].configure(text=f"{t.n_pdf} PDF{facturas} · {cuando}")
+        if LATERAL_ARMADO:  # fila angosta de la barra lateral: lo justo
+            cuenta = _cantidades(t.filas) if t.estado in ("lista", "problemas") else f"{t.n_pdf} PDF"
+            w["info"].configure(text=f"{cuenta} · {cuando[:5]}")
+        else:
+            w["info"].configure(text=f"{t.n_pdf} PDF{facturas} · {cuando}")
         elegida = t.nombre == self.seleccion
-        w["marco"].configure(border_color=VERDE if elegida else BORDE, border_width=2 if elegida else 1,
-                             fg_color="#f6fef9" if elegida else "white")
+        if LATERAL_ARMADO:
+            w["marco"].configure(fg_color=GRIS_CLARO if elegida else "transparent")
+        else:
+            w["marco"].configure(border_color=TEXTO if elegida else BORDE, border_width=2 if elegida else 1,
+                                 fg_color=BLANCO)
         if t.estado == "procesando":
             w["barra"].set(t.progreso[0] / max(t.progreso[1], 1))
             if not w["barra"].winfo_ismapped():
@@ -1045,6 +1295,7 @@ class App(*Base):
             self.seleccion = None
             self.res.pack_forget()
             self.vacio.pack(fill="both", expand=True)
+            self._pintar_para_mirar(None)
             return
         self.vacio.pack_forget()
         self.res.pack(fill="both", expand=True)
@@ -1069,7 +1320,8 @@ class App(*Base):
         destino = self.salida / t.nombre
         # El botón siempre se ve y se puede tocar (gris apagado no se distinguía); en rojo si hay algo para
         # revisar. Si la tanda todavía no se puede corregir, _corregir explica por qué y qué tocar.
-        self.btn_corregir.configure(state="normal", fg_color=ROJO if t.estado == "problemas" else AZUL)
+        self.btn_corregir.configure(state="normal")
+        self._pintar_para_mirar(t)
         # El LEEME se guarda dentro de Otros (junto a lo que hay que revisar).
         leeme = next((r for r in (destino / "Otros" / LEEME, destino / LEEME) if r.exists()), destino / LEEME)
         self._poner(self.txt_problemas, leeme.read_text(encoding="utf-8-sig", errors="replace")
@@ -1101,7 +1353,7 @@ class App(*Base):
         self.filtro.set(filtro)
         for f, (marco, _, fondo, color) in self.num.items():
             marco.configure(border_color=color if f == filtro else BORDE, border_width=2 if f == filtro else 1,
-                            fg_color=fondo if f == filtro else "white")
+                            fg_color=fondo if f == filtro else BLANCO)  # la elegida, pintada
         self._llenar_tabla()
 
     def _llenar_tabla(self) -> None:
@@ -1233,7 +1485,7 @@ class App(*Base):
             v.after(300, lambda: v.iconbitmap(str(icono())))
         estado = {"resultados": [], "excel": None}
 
-        caja = ctk.CTkFrame(v, fg_color="white", corner_radius=12)
+        caja = ctk.CTkFrame(v, fg_color=BLANCO, corner_radius=12)
         caja.pack(fill="x", padx=14, pady=(14, 8))
         ctk.CTkLabel(caja, text="1. Cargá el Excel con las facturas impagas", font=(FUENTE, 14, "bold"),
                      anchor="w").pack(fill="x", padx=14, pady=(12, 0))
@@ -1252,7 +1504,7 @@ class App(*Base):
 
         lbl_res = ctk.CTkLabel(v, text="", font=(FUENTE, 14, "bold"), anchor="w")
         lbl_res.pack(fill="x", padx=18)
-        marco = ctk.CTkFrame(v, fg_color="white", border_width=1, border_color=BORDE, corner_radius=8)
+        marco = ctk.CTkFrame(v, fg_color=BLANCO, border_width=1, border_color=BORDE, corner_radius=8)
         cols = (("n", "N°", 40), ("factura", "Factura", 130), ("fecha", "Fecha", 90), ("cliente", "Cliente", 230),
                 ("importe", "Importe", 110), ("estado", "Estado", 170), ("detalle", "Observaciones", 300))
         tabla = ttk.Treeview(marco, columns=[c for c, _, _ in cols], show="headings", style="F.Treeview")
@@ -1270,7 +1522,7 @@ class App(*Base):
         marco.grid_rowconfigure(0, weight=1)
         marco.grid_columnconfigure(0, weight=1)
 
-        pie = ctk.CTkFrame(v, fg_color="white", corner_radius=12)
+        pie = ctk.CTkFrame(v, fg_color=BLANCO, corner_radius=12)
         pie.pack(fill="x", side="bottom", padx=14, pady=(8, 14))
         ctk.CTkLabel(pie, text="2. Nombre del reclamo:", font=(FUENTE, 13, "bold")).pack(side="left", padx=(14, 6),
                                                                                       pady=12)
@@ -1279,7 +1531,7 @@ class App(*Base):
         b_armar = ctk.CTkButton(pie, text="📁  Armar la carpeta del reclamo", fg_color=VERDE, hover_color=VERDE_OSC,
                                 height=36, font=(FUENTE, 13, "bold"), state="disabled", command=lambda: armar())
         b_armar.pack(side="right", padx=14)
-        ctk.CTkButton(pie, text="📂  Reclamos anteriores", fg_color="white", text_color=VERDE, border_width=1,
+        ctk.CTkButton(pie, text="📂  Reclamos anteriores", fg_color=BLANCO, text_color=VERDE, border_width=1,
                       border_color=VERDE, hover_color=VERDE_CLARO, height=36,
                       command=lambda: abrir_anteriores()).pack(side="right")
         marco.pack(fill="both", expand=True, padx=14, pady=(4, 0))
@@ -1312,7 +1564,7 @@ class App(*Base):
             faltan = sum(not r.encontrada for r in res)
             lbl_res.configure(text=("✅  " if not faltan else "⚠️  ") + reclamos.resumen_texto(res)
                               + ("  Las que faltan quedan marcadas en rojo." if faltan else ""),
-                              text_color=VERDE_OSC if not faltan else "#b26a00")
+                              text_color=VERDE_OSC if not faltan else AMARILLO)
             b_armar.configure(state="normal" if any(r.encontrada for r in res) else "disabled")
 
         def elegir() -> None:
@@ -1429,7 +1681,9 @@ class App(*Base):
         modo = ctk.StringVar(value=("Factura elegida" if de_la_fila else "Para revisar"
                                     if any(it["problema"] or it.get("a_mano") or it.get("en_otros") for it in items)
                                     else "Todo"))
-        ctk.CTkSegmentedButton(barra, values=list(MODOS), variable=modo,
+        ctk.CTkSegmentedButton(barra, values=list(MODOS), variable=modo, fg_color=GRIS_CLARO,
+                               selected_color=BLANCO, selected_hover_color=BLANCO, unselected_color=GRIS_CLARO,
+                               unselected_hover_color=BORDE, text_color=TEXTO,
                                command=lambda _: (caja.delete(0, "end"), dibujar())).pack(side="left")
         caja = ctk.CTkEntry(barra, width=330, placeholder_text="Buscar: número de factura, NC, remito u OC")
         caja.pack(side="left", padx=10)
@@ -1472,7 +1726,7 @@ class App(*Base):
             lista._parent_canvas.yview_moveto(0)
 
         def tarjeta(it: dict) -> None:
-            caja_t = ctk.CTkFrame(lista, fg_color="white", corner_radius=10,
+            caja_t = ctk.CTkFrame(lista, fg_color=BLANCO, corner_radius=10,
                                   border_width=2 if it["problema"] else 0, border_color=ROJO_CLARO)
             caja_t.pack(fill="x", pady=5, padx=4)
             caja_t.grid_columnconfigure(0, weight=1, minsize=490)
@@ -1524,12 +1778,15 @@ class App(*Base):
                 opciones.append(A_OTROS)
             if h:
                 opciones.append(DESHACER)
-            combo = ctk.CTkComboBox(caja_t, values=opciones, width=300)
+            combo = ctk.CTkComboBox(caja_t, values=opciones, width=300, fg_color=BLANCO, border_color=BORDE,
+                                    button_color=GRIS_CLARO, button_hover_color=BORDE, text_color=TEXTO,
+                                    dropdown_fg_color=BLANCO, dropdown_text_color=TEXTO,
+                                    dropdown_hover_color=GRIS_CLARO)
             combo.set(elecciones.get(it["_id"]) or SIN_CAMBIOS)
             combo.grid(row=1, column=1, padx=6, sticky="w")
             ctk.CTkLabel(caja_t, text="(elegí de la lista o escribí el número)", font=(FUENTE, 10),
                          text_color=GRIS).grid(row=2, column=1, sticky="w", padx=8)
-            ctk.CTkButton(caja_t, text="Ver", width=60, fg_color="white", text_color=TEXTO, border_width=1,
+            ctk.CTkButton(caja_t, text="Ver", width=60, fg_color=BLANCO, text_color=TEXTO, border_width=1,
                           border_color=BORDE, hover_color=GRIS_CLARO,
                           command=lambda r=it.get("pdf"): _abrir(destino / r) if r else messagebox.showinfo(
                               TITULO, "Esta hoja no tiene PDF propio todavía.", parent=v)).grid(
@@ -1629,7 +1886,7 @@ class App(*Base):
         pie.pack(fill="x", padx=18, pady=12)
         ctk.CTkButton(pie, text="Guardar y rehacer la tanda", fg_color=VERDE, hover_color=VERDE_OSC,
                       command=guardar).pack(side="right")
-        ctk.CTkButton(pie, text="Cancelar", fg_color="white", text_color=TEXTO, border_width=1,
+        ctk.CTkButton(pie, text="Cancelar", fg_color=BLANCO, text_color=TEXTO, border_width=1,
                       border_color=BORDE, hover_color=GRIS_CLARO, command=v.destroy).pack(side="right", padx=8)
         vigilar()
 
@@ -1640,7 +1897,7 @@ class App(*Base):
         top.pack(fill="x", padx=18, pady=(14, 4))
         self.lbl_busqueda = ctk.CTkLabel(top, text="", font=(FUENTE, 18, "bold"), anchor="w")
         self.lbl_busqueda.pack(side="left")
-        ctk.CTkButton(top, text="✕  Cerrar búsqueda", width=140, height=30, fg_color="white", text_color=TEXTO,
+        ctk.CTkButton(top, text="✕  Cerrar búsqueda", width=140, height=30, fg_color=BLANCO, text_color=TEXTO,
                       border_width=1, border_color=BORDE, hover_color=GRIS_CLARO,
                       command=self._cerrar_busqueda).pack(side="right")
         self.lbl_busqueda_sub = ctk.CTkLabel(v, text="", font=(FUENTE, 12), text_color=GRIS, anchor="w")
@@ -1712,7 +1969,7 @@ class App(*Base):
                                "Nota sola": (AZUL, AZUL_CLARO, "Nota (factura en otra tanda)"
                                              if "está en la tanda" in f.get("motivo", "")
                                              else "NC sin factura (todavía no se escaneó)")}[clase]
-        borde = ctk.CTkFrame(self.resultados, fg_color="white", corner_radius=12, border_width=1,
+        borde = ctk.CTkFrame(self.resultados, fg_color=BLANCO, corner_radius=12, border_width=1,
                              border_color=BORDE)
         borde.pack(fill="x", padx=6, pady=5)
         c = ctk.CTkFrame(borde, fg_color="transparent")  # contenido separado del borde (no lo tapa)
@@ -1726,7 +1983,7 @@ class App(*Base):
             aclaracion = "corrige esa factura" if como == "nota de la factura" else f"encontrada por {como}"
             ctk.CTkLabel(fila, text=aclaracion, font=(FUENTE, 11), text_color=AZUL).pack(side="left")
         ruta = self.salida / tanda / f["ruta_salida"] if f.get("ruta_salida") else None
-        ctk.CTkButton(fila, text="Ver en la tanda", width=120, height=30, fg_color="white", text_color=TEXTO,
+        ctk.CTkButton(fila, text="Ver en la tanda", width=120, height=30, fg_color=BLANCO, text_color=TEXTO,
                       border_width=1, border_color=BORDE, hover_color=GRIS_CLARO,
                       command=lambda: self._ir_a_factura(tanda, f.get("numero", ""))).pack(side="right", padx=(6, 0))
         ctk.CTkButton(fila, text="📄  Abrir PDF", width=120, height=30, fg_color=VERDE, hover_color=VERDE_OSC,
@@ -1745,7 +2002,7 @@ class App(*Base):
 
         docs = [d.strip() for d in f.get("documentos_asociados", "").split("|") if d.strip()]
         q = re.sub(r"\D", "", consulta).lstrip("0")
-        caja = ctk.CTkFrame(c, fg_color="#f7f9f8", corner_radius=8)
+        caja = ctk.CTkFrame(c, fg_color=GRIS_CLARO, corner_radius=8)
         caja.pack(fill="x", padx=14, pady=(6, 4))
         if not docs:
             ctk.CTkLabel(caja, text="Sin remito, parte ni otros documentos asociados.", font=(FUENTE, 12),
@@ -1830,7 +2087,7 @@ class App(*Base):
     # ================= agregar archivos =================
     def _resaltar_zona(self, si: bool) -> None:
         self.zona.configure(border_color=VERDE if si else VERDE_BORDE, border_width=2 if si else 1,
-                            fg_color="#dcfce7" if si else VERDE_CLARO)
+                            fg_color=SELECCION if si else VERDE_CLARO)
 
     def _soltar(self, evento) -> None:
         self._resaltar_zona(False)
@@ -1927,7 +2184,7 @@ class App(*Base):
     # ================= configuración =================
     def _guardar_preferencias(self) -> None:
         song = self.empresas["song"]
-        datos = {"madre": str(song.madre), "salida": str(song.salida), "auto": self.auto.get(),
+        datos = {"madre": str(song.madre), "salida": str(song.salida), "auto": self.auto.get(), "estilo": ESTILO,
                  "empresas": {e.clave: {"madre": str(e.madre), "salida": str(e.salida)}
                               for e in self.empresas.values() if e is not song}}
         PREFERENCIAS.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -2012,7 +2269,7 @@ class App(*Base):
         ocupado = {"si": False}
         botones: list[ctk.CTkButton] = []
 
-        tabs = ctk.CTkTabview(v, fg_color="white", segmented_button_selected_color=VERDE,
+        tabs = ctk.CTkTabview(v, fg_color=BLANCO, segmented_button_selected_color=VERDE,
                               segmented_button_selected_hover_color=VERDE_OSC, height=300)
         tabs.pack(fill="x", padx=14, pady=(8, 6))
         t1, t2 = tabs.add("Sumar un documento de un cliente"), tabs.add("Muestras")
@@ -2057,7 +2314,7 @@ class App(*Base):
         nombre_m = campo(t2, "Nombre de la muestra", "por ejemplo: corporacion_diciembre (si queda vacío, el de la carpeta)")
 
         ctk.CTkLabel(v, text="Qué va haciendo", font=(FUENTE, 13, "bold"), anchor="w").pack(fill="x", padx=16)
-        caja = ctk.CTkTextbox(v, font=("Consolas", 11), fg_color="white", wrap="word")
+        caja = ctk.CTkTextbox(v, font=("Consolas", 11), fg_color=BLANCO, wrap="word")
         caja.pack(fill="both", expand=True, padx=14, pady=(2, 14))
 
         def escribir(texto: str) -> None:
@@ -2156,7 +2413,7 @@ class App(*Base):
         fb = ctk.CTkFrame(t2, fg_color="transparent")
         fb.pack(fill="x", padx=12, pady=(12, 4))
         b3 = ctk.CTkButton(fb, text="▶  Probar todas las muestras", width=220, command=probar,
-                           fg_color="white", text_color=VERDE, border_width=1, border_color=VERDE,
+                           fg_color=BLANCO, text_color=VERDE, border_width=1, border_color=VERDE,
                            hover_color=VERDE_CLARO, font=(FUENTE, 12), height=34)
         b3.pack(side="left")
         b2 = ctk.CTkButton(fb, text="Guardar como muestra", width=200, command=guardar_m, **estilo)
@@ -2191,7 +2448,7 @@ class App(*Base):
             "El nombre del cliente sale de Tango o de lo que se lee en sus facturas. Si figura como «CUIT …» "
             "o está mal, escribilo acá: lo escrito a mano manda, y las tandas de ese cliente se rehacen solas. "
             "Para volver a lo leído, dejá el casillero vacío.")).pack(fill="x", padx=12, pady=(4, 4))
-        lista = ctk.CTkScrollableFrame(t, fg_color="white", height=150)
+        lista = ctk.CTkScrollableFrame(t, fg_color=BLANCO, height=150)
         lista.pack(fill="both", expand=True, padx=12)
         lista.grid_columnconfigure(2, weight=1)
         a_mano = Directorio(self.salida).a_mano

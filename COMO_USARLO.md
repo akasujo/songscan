@@ -134,8 +134,9 @@
      a medida que se leen, ya con su número, cliente, fecha e importe, ordenadas por día y cliente. Los PDF
      se arman todos juntos al terminar (así, si se detiene, no quedan archivos a medio hacer); ahí la tabla
      se completa con los documentos y los problemas de cada una.
-   - **Detener:** mientras se procesa, abajo a la derecha (al lado de la barra de avance) está el botón
-     rojo **⏹ Detener**. Corta después de la hoja que está leyendo, no toca lo que ya había en la salida,
+   - **Detener:** mientras se procesa aparece el recuadro **«Leyendo ahora»** (arriba en el estilo
+     *Grande*, abajo en *Cálido*) con la hoja que va leyendo, cuántas facturas encontró, cuánto falta y el
+     botón **Detener**. Corta después de la hoja que está leyendo, no toca lo que ya había en la salida,
      y las tandas que esperaban su turno quedan en pausa. Quedan como **Detenida** y no arrancan solas
      (salvo que lleguen archivos nuevos). Para seguir, elegila y tocá **Procesar ahora**: las hojas ya
      leídas no se vuelven a leer.
@@ -164,6 +165,13 @@
      figuren en la factura (columna `remitos` del índice). La orden de compra está en la columna
      `orden_compra` y en la hoja Detalle del resumen mensual.
      Busca en todas las tandas y muestra cada factura con sus documentos y el botón para abrir el PDF.
+   - **Para mirar:** arriba de la lista de facturas aparecen solo los casos que hay que resolver (una
+     factura a revisar o una hoja que fue a Otros), con su motivo y los botones **Corregir** y **Ver PDF**.
+     Si hay más, «Ver las N» filtra la lista.
+   - **Estilo de la ventana:** arriba a la derecha se elige **Grande** (letra y botones grandes, fondo
+     claro cálido) o **Cálido** (crema y terracota, barra lateral con las tandas y las secciones). Cambia en
+     el momento, sin cerrar el programa ni cortar lo que se está procesando, y queda guardado. En
+     pantallas chicas *Cálido* deja ver más filas.
    - **`Otros`**: lo que hay que mirar a mano, con el archivo **"LEEME - Problemas de cada factura.txt"**
      que explica cada caso.
    - `indice.csv`: se abre con Excel. Tiene una fila por factura con fecha, importe, cliente, documentos y estado.
