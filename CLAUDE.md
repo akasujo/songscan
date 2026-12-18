@@ -171,7 +171,6 @@ invalidar la caché.
   por config/Directorio/OCR, fecha, importe, documentos que la nombran), redibujando a lo sumo ~2 veces por
   segundo. Es vista previa: los PDF se siguen armando al final (se pidió poder detener sin dejar nada a medias)
   y al terminar se reemplaza por el índice. Las filas llevan `en_vivo` (doble clic avisa que falta el PDF).
-
 - Dos empresas, una pestaña cada una (pedido del usuario: Song y CALS, la de CALS se usa menos). CALS: CUIT
   30703250471, punto de venta 7, mismo Tango, mismos clientes y documentos. Datos en `config.EMPRESAS` (en el
   código, porque la instalación nunca pisa el config.yaml; se pueden cambiar con «empresas: cals:» en config.yaml)
