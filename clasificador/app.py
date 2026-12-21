@@ -28,13 +28,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
+import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import customtkinter as ctk
 
-from . import __version__, actualizar, correcciones, reclamos, resumen, tango, temas
+from . import __version__, actualizar, codigos, correcciones, reclamos, resumen, tango, temas
 from .buscar import coincide
 from .clientes import Directorio
+from .cuit import formatear_cuit
 from .en_vivo import Vista
 from .empresas import Otra
 from .config import RAIZ, cargar_config, nombres_empresas
@@ -140,6 +142,18 @@ def _leer_indice(destino: Path) -> list[dict]:
             return list(csv.DictReader(fh, delimiter=";"))
     except OSError:
         return []
+
+
+_MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+          "noviembre", "diciembre")
+
+
+def _mes_texto(aaaa_mm: str) -> str:
+    """«2026-12» → «diciembre 2026»."""
+    try:
+        return f"{_MESES[int(aaaa_mm[5:7]) - 1]} {aaaa_mm[:4]}"
+    except (ValueError, IndexError):
+        return aaaa_mm
 
 
 def _es_nota(f: dict) -> bool:
@@ -411,7 +425,8 @@ class App(*Base):
         self._angosto = self.winfo_screenwidth() / esc < 1200  # pantalla angosta: columnas más finas
         self._adaptables: list[tuple] = []  # (botón, texto completo, texto medio, ancho): se acortan en pantallas chicas
         self._nivel_ancho = None
-        secciones = (("Carpetas", "Carpetas", 100, self._configurar),
+        secciones = (("Clientes", "Clientes", 100, lambda: self._clientes()),
+                     ("Carpetas", "Carpetas", 100, self._configurar),
                      ("Reclamos", "Reclamos", 100, self._reclamos),
                      ("Resumen mensual", "Resumen", 140, self._resumen_mensual),
                      ("Enseñar documentos", "Enseñar", 160, self._ensenar))
@@ -1960,11 +1975,17 @@ class App(*Base):
             self._cerrar_busqueda()
             return
         encontradas = []
+        # Un número también puede ser el código de cliente (como en Tango: Cencosud = 100200).
+        cod_q = codigos.normal(consulta) if re.fullmatch(r"\s*\d{2,10}\s*", consulta) else ""
+        d = Directorio(self.salida) if cod_q else None
         for tanda, f in self._todas_las_facturas():
-            como = self._coincide(f, consulta)
+            como = "código de cliente" if cod_q and codigos.normal(codigos.codigo_de_fila(f, d)) == cod_q else self._coincide(f, consulta)
             if como:
                 encontradas.append((tanda, f, como))
-        encontradas.sort(key=lambda x: (x[2] != "factura", x[1].get("fecha", ""), x[1].get("cliente", "").lower()))
+        del_cliente = [f for _, f, como in encontradas if como == "código de cliente"]
+        encontradas.sort(key=lambda x: (x[2] not in ("factura", "código de cliente"),
+                                        x[2] == "código de cliente" and -int(re.sub(r"\D", "", x[1].get("fecha", "")) or 0),
+                                        x[1].get("fecha", ""), x[1].get("cliente", "").lower()))
         self.vacio.pack_forget()
         self.res.pack_forget()
         self.vista_busqueda.pack(fill="both", expand=True)
@@ -1981,6 +2002,15 @@ class App(*Base):
         self.lbl_busqueda_sub.configure(text=sub)
         for w in self.resultados.winfo_children():
             w.destroy()
+        if del_cliente:
+            nombre = Counter(f.get("cliente", "") for f in del_cliente).most_common(1)[0][0] or "este cliente"
+            aviso = ctk.CTkFrame(self.resultados, fg_color=VERDE_CLARO, corner_radius=12)
+            aviso.pack(fill="x", padx=6, pady=5)
+            ctk.CTkLabel(aviso, text=f"{cod_q} es el código de cliente de {nombre}: {len(del_cliente)} comprobantes.",
+                         font=(FUENTE, _t(13), "bold"), text_color=TEXTO, anchor="w").pack(
+                side="left", fill="x", expand=True, padx=14, pady=10)
+            self._boton(aviso, "Ver todo en Clientes", lambda: self._clientes(cod_q), primario=True,
+                        ancho=170).pack(side="right", padx=10, pady=8)
         for tanda, f, como in encontradas[:maximo]:
             self._tarjeta_resultado(tanda, f, como, consulta)
         self.resultados._parent_canvas.yview_moveto(0)
@@ -2577,6 +2607,323 @@ class App(*Base):
             e.cola_tandas.clear()
         self._dibujar_tandas()
         self._actualizar_cabecera()
+
+    # ================= clientes: todo lo de un cliente, por su código =================
+    def _clientes(self, consulta: str = "") -> None:
+        """Pestaña «Clientes»: la lista de clientes (código, nombre, CUIT) y, al elegir uno, todas sus facturas y
+        notas de todas las tandas, con sus documentos. Se busca por el código (p. ej. 100200), el nombre o el CUIT.
+        Los códigos de las facturas procesadas antes de la 1.15 se leen de a una factura por CUIT, en segundo plano."""
+        if getattr(self, "_v_clientes", None) is not None and self._v_clientes.winfo_exists():
+            self._v_clientes.lift()
+            if consulta:
+                self._v_clientes.buscar(consulta)
+            return
+        emp = self.emp
+        v = self._v_clientes = ctk.CTkToplevel(self, fg_color=FONDO)
+        v.title(f"Clientes de {emp.nombre}" if len(self.empresas) > 1 else "Clientes")
+        esc = self._escala()
+        ancho = min(1400, int(self.winfo_screenwidth() / esc) - 40)
+        alto = min(820, int(self.winfo_screenheight() / esc) - 90)
+        v.geometry(f"{ancho}x{alto}+10+10")
+        v.transient(self)
+        v.after(150, lambda: (v.lift(), v.focus_force()))
+        if icono().exists():
+            v.after(300, lambda: v.iconbitmap(str(icono())))
+        estado = {"clientes": [], "elegido": None, "filas": [], "leyendo": False, "vueltas": 0}
+        q: queue.Queue = queue.Queue()
+
+        arriba = ctk.CTkFrame(v, fg_color="transparent")
+        arriba.pack(fill="x", padx=16, pady=(14, 6))
+        ctk.CTkLabel(arriba, text="Buscar cliente", font=_titulo_f(20), text_color=TEXTO).pack(side="left")
+        caja = ctk.CTkEntry(arriba, height=_t(44), font=(FUENTE, _t(15)), corner_radius=RADIO - 2, border_width=1,
+                            border_color=BORDE, fg_color=BLANCO, text_color=TEXTO,
+                            placeholder_text="Código de cliente (por ejemplo 100200), nombre o CUIT")
+        caja.pack(side="left", fill="x", expand=True, padx=(14, 0))
+        lbl_leyendo = ctk.CTkLabel(v, text="", font=(FUENTE, _t(11)), text_color=GRIS, anchor="w")
+        lbl_leyendo.pack(fill="x", padx=18)
+
+        cuerpo = ctk.CTkFrame(v, fg_color="transparent")
+        cuerpo.pack(fill="both", expand=True, padx=16, pady=(4, 14))
+        cuerpo.grid_columnconfigure(1, weight=1)
+        cuerpo.grid_rowconfigure(0, weight=1)
+
+        # --- lista de clientes ---
+        izq = ctk.CTkFrame(cuerpo, fg_color=BLANCO, corner_radius=RADIO, border_width=1, border_color=BORDE,
+                           width=_t(400))
+        izq.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
+        izq.grid_propagate(False)
+        izq.pack_propagate(False)
+        lbl_cuantos = ctk.CTkLabel(izq, text="", font=(FUENTE, _t(11)), text_color=GRIS, anchor="w")
+        lbl_cuantos.pack(fill="x", padx=14, pady=(10, 2))
+        marco_l = tk.Frame(izq, bg=BLANCO)
+        marco_l.pack(fill="both", expand=True, padx=6, pady=(0, 8))
+        lista = ttk.Treeview(marco_l, columns=("codigo", "nombre", "n"), show="headings", style="F.Treeview",
+                             selectmode="browse")
+        for col, titulo, ancho, donde in (("codigo", "Código", 90, "w"), ("nombre", "Cliente", 210, "w"),
+                                          ("n", "Cant.", 52, "e")):
+            lista.heading(col, text=titulo, anchor=donde)
+            lista.column(col, width=_t(ancho), anchor=donde, stretch=col == "nombre")
+        barra_l = ctk.CTkScrollbar(marco_l, orientation="vertical", command=lista.yview)
+        lista.configure(yscrollcommand=barra_l.set)
+        barra_l.pack(side="right", fill="y")
+        lista.pack(fill="both", expand=True)
+
+        # --- comprobantes del cliente elegido ---
+        der = ctk.CTkFrame(cuerpo, fg_color=BLANCO, corner_radius=RADIO, border_width=1, border_color=BORDE)
+        der.grid(row=0, column=1, sticky="nsew")
+        cab = ctk.CTkFrame(der, fg_color="transparent")
+        cab.pack(fill="x", padx=16, pady=(12, 0))
+        lbl_nombre = ctk.CTkLabel(cab, text="Elegí un cliente de la lista", font=_titulo_f(20), anchor="w",
+                                  text_color=TEXTO)
+        lbl_nombre.pack(side="left")
+        lbl_datos = ctk.CTkLabel(der, text="", font=(FUENTE, _t(12)), text_color=GRIS, anchor="w", justify="left")
+        lbl_datos.pack(fill="x", padx=16)
+        botones = ctk.CTkFrame(der, fg_color="transparent")
+        botones.pack(fill="x", padx=16, pady=(8, 6))
+        periodo = ctk.StringVar(value="Todo")
+        sel_periodo = ctk.CTkComboBox(botones, values=["Todo"], variable=periodo, width=_t(150), height=_t(34),
+                                      font=(FUENTE, _t(12)), state="readonly", fg_color=BLANCO, border_color=BORDE,
+                                      button_color=BORDE, text_color=TEXTO, dropdown_fg_color=BLANCO,
+                                      dropdown_text_color=TEXTO, command=lambda _v: pintar_comprobantes())
+        ctk.CTkLabel(botones, text="Mes:", font=(FUENTE, _t(12)), text_color=TEXTO).pack(side="left", padx=(0, 6))
+        sel_periodo.pack(side="left")
+        b_abrir = self._boton(botones, "Abrir PDF", lambda: abrir(), primario=True, ancho=110)
+        b_juntar = self._boton(botones, "Juntar en un PDF", lambda: exportar("pdf"), ancho=140)
+        b_excel = self._boton(botones, "Pasar a Excel", lambda: exportar("excel"), ancho=120)
+        b_codigo = self._boton(botones, "Cambiar código", lambda: cambiar_codigo(), ancho=130)
+        for b in (b_codigo, b_excel, b_juntar, b_abrir):
+            b.pack(side="right", padx=(6, 0))
+        marco_c = tk.Frame(der, bg=BLANCO)
+        marco_c.pack(fill="both", expand=True, padx=8, pady=(0, 10))
+        cols = (("fecha", "Fecha", 90, "w"), ("numero", "Comprobante", 160, "w"), ("importe", "Importe", 110, "e"),
+                ("documentos_asociados", "Documentos", 300, "w"), ("motivo", "Observación", 260, "w"),
+                ("tanda", "Tanda", 140, "w"))
+        tabla = ttk.Treeview(marco_c, columns=[c for c, *_ in cols], show="headings", style="F.Treeview")
+        for col, titulo, ancho, donde in cols:
+            tabla.heading(col, text=titulo, anchor=donde)
+            tabla.column(col, width=_t(ancho), anchor=donde, stretch=col in ("documentos_asociados", "motivo"))
+        barra_c = ctk.CTkScrollbar(marco_c, orientation="vertical", command=tabla.yview)
+        tabla.configure(yscrollcommand=barra_c.set)
+        barra_c.pack(side="right", fill="y")
+        tabla.pack(fill="both", expand=True)
+        tabla.bind("<Double-1>", lambda e: abrir())
+        lbl_pie = ctk.CTkLabel(der, text="Doble clic en un comprobante (o «Abrir PDF») para verlo con sus documentos.",
+                               font=(FUENTE, _t(11)), text_color=GRIS, anchor="w")
+        lbl_pie.pack(fill="x", padx=16, pady=(0, 10))
+
+        def cargar() -> None:
+            with self._en(emp):
+                filas = self._todas_las_facturas()
+                d = Directorio(self.salida)
+            estado["filas"], estado["dir"] = filas, d
+            estado["clientes"] = codigos.armar_clientes(filas, d)
+            pintar_lista()
+
+        def pintar_lista() -> None:
+            texto = caja.get()
+            elegidos = [c for c in estado["clientes"] if c.coincide(texto)]
+            # Buscado por código: primero el que coincide exacto.
+            elegidos.sort(key=lambda c: (codigos.normal(texto) != codigos.normal(c.codigo)
+                                         if texto.strip().isdigit() else 0))
+            lista.delete(*lista.get_children())
+            for i, c in enumerate(elegidos):
+                lista.insert("", "end", iid=str(i), values=((c.codigo + " ?" if c.dudoso else c.codigo) or "—",
+                                                            c.nombre, len(c.filas)))
+            estado["visibles"] = elegidos
+            total = len(estado["clientes"])
+            lbl_cuantos.configure(text=(f"{len(elegidos)} de {total} clientes" if texto.strip() else
+                                        f"{total} clientes") if total else "Todavía no hay facturas procesadas.")
+            actual = estado["elegido"]
+            if actual in elegidos:
+                lista.selection_set(str(elegidos.index(actual)))
+            elif elegidos and (len(elegidos) == 1 or texto.strip().isdigit()):
+                lista.selection_set("0")
+            elif not elegidos:
+                elegir(None)
+
+        def elegir(c) -> None:
+            estado["elegido"] = c
+            for b in (b_abrir, b_juntar, b_excel, b_codigo):
+                b.configure(state="normal" if c else "disabled")
+            b_abrir.configure(fg_color=VERDE if c else GRIS_CLARO)  # apagado no tiene que parecer prendido
+            if not c:
+                lbl_nombre.configure(text="Elegí un cliente de la lista")
+                lbl_datos.configure(text="")
+                tabla.delete(*tabla.get_children())
+                return
+            lbl_nombre.configure(text=c.nombre)
+            meses = sorted({f.get("fecha", "")[:7] for _, f in c.filas if f.get("fecha")}, reverse=True)
+            sel_periodo.configure(values=["Todo"] + [_mes_texto(m) for m in meses])
+            if periodo.get() not in sel_periodo.cget("values"):
+                periodo.set("Todo")
+            pintar_comprobantes()
+
+        def filas_a_la_vista() -> list[tuple[str, dict]]:
+            c = estado["elegido"]
+            if not c:
+                return []
+            p = periodo.get()
+            return [(t, f) for t, f in c.filas if p == "Todo" or _mes_texto(f.get("fecha", "")[:7]) == p]
+
+        def pintar_comprobantes() -> None:
+            c = estado["elegido"]
+            filas = filas_a_la_vista()
+            tabla.delete(*tabla.get_children())
+            for i, (tanda, f) in enumerate(filas):
+                fecha = f.get("fecha", "")
+                fecha = f"{fecha[8:10]}/{fecha[5:7]}/{fecha[:4]}" if len(fecha) == 10 else fecha
+                tabla.insert("", "end", iid=str(i), values=(fecha, f.get("numero", ""), f.get("importe", ""),
+                                                            f.get("documentos_asociados", "") or "—",
+                                                            f.get("motivo", ""), tanda))
+            notas = sum(1 for _, f in filas if _es_nota(f))
+            cuits = ", ".join(formatear_cuit(x) for x in c.cuits) or "sin CUIT"
+            origen = ("escrito a mano" if any(x in estado["dir"].codigos_a_mano for x in c.cuits) else
+                      "para revisar: las facturas no se leyeron igual; si no es, tocá «Cambiar código»"
+                      if c.dudoso else "")
+            lbl_datos.configure(text=f"Código {c.codigo or 'todavía sin leer'}{f' ({origen})' if origen else ''}"
+                                     f"  ·  CUIT {cuits}  ·  {len(filas) - notas} facturas"
+                                     + (f" y {notas} notas" if notas else ""))
+            if filas:
+                tabla.selection_set("0")
+
+        def fila_elegida():
+            sel = tabla.selection()
+            filas = filas_a_la_vista()
+            return filas[int(sel[0])] if sel and int(sel[0]) < len(filas) else None
+
+        def abrir() -> None:
+            x = fila_elegida()
+            if not x:
+                return
+            ruta = codigos.ruta_pdf(self.salida, *x)
+            if ruta:
+                _abrir(ruta)
+
+        def exportar(como: str) -> None:
+            c, filas = estado["elegido"], filas_a_la_vista()
+            if not c or not filas:
+                return
+            p = periodo.get()
+            nombre = f"{'Todo' if p == 'Todo' else p} ({date.today():%Y-%m-%d})"
+            carpeta = codigos.carpeta_cliente(self.salida, c)
+            try:
+                if como == "excel":
+                    destino = carpeta / f"{nombre}.xlsx"
+                    codigos.a_excel(c, filas, destino)
+                else:
+                    destino = carpeta / f"{nombre}.pdf"
+                    n, faltan = codigos.juntar_pdf(self.salida, c, filas, destino)
+                    if not n:
+                        messagebox.showwarning(TITULO, "No se encontró ningún PDF de esos comprobantes.", parent=v)
+                        return
+                    if faltan:
+                        messagebox.showinfo(TITULO, f"Se juntaron {n} comprobantes. No se encontró el PDF de: "
+                                                    f"{', '.join(faltan[:10])}{'…' if len(faltan) > 10 else ''}.",
+                                            parent=v)
+            except OSError as e:
+                messagebox.showerror(TITULO, f"No se pudo guardar (¿está abierto en otro programa?):\n{e}", parent=v)
+                return
+            _abrir(destino)
+
+        def cambiar_codigo() -> None:
+            c = estado["elegido"]
+            if not c or not c.cuits:
+                return
+            dlg = ctk.CTkInputDialog(title="Cambiar código",
+                                     text=f"Código de cliente de {c.nombre} (como en Tango).\n"
+                                          "Dejalo vacío para volver al leído de las facturas.")
+            nuevo = dlg.get_input()
+            if nuevo is None:
+                return
+            if nuevo.strip() and not re.fullmatch(r"\s*\d{1,10}\s*", nuevo):
+                messagebox.showwarning(TITULO, "El código tiene que ser solo números (por ejemplo 100200).", parent=v)
+                return
+            d = Directorio(self.salida)
+            for cuit in c.cuits:
+                d.poner_codigo_a_mano(cuit, nuevo)
+            d.guardar()
+            estado["elegido"] = None
+            cargar()
+            caja.delete(0, "end")
+            if nuevo.strip():
+                caja.insert(0, codigos.normal(nuevo))
+            pintar_lista()
+
+        def leer_viejas() -> None:
+            """Lee el código de una o dos facturas por CUIT de las tandas de antes (en segundo plano)."""
+            faltan = codigos.pendientes(estado["filas"], estado["dir"], por_cuit=3)
+            if not faltan or estado["leyendo"] or estado["vueltas"] >= 3:
+                return
+            estado["leyendo"], estado["vueltas"] = True, estado["vueltas"] + 1
+            salida, filas = self.salida, {(t, f.get("numero")): f for t, f in estado["filas"]}
+            idioma = emp.cfg.idioma_ocr
+
+            def hilo():
+                d = Directorio(salida)
+                for i, (cuit, num, tanda) in enumerate(faltan, 1):
+                    if not v.winfo_exists():
+                        break
+                    q.put(("avance", (i, len(faltan))))
+                    ruta = codigos.ruta_pdf(salida, tanda, filas[(tanda, num)])
+                    try:
+                        cod = codigos.leer_de_pdf(ruta, idioma) if ruta and ruta.is_file() else None
+                    except Exception:
+                        cod = None
+                    d.anotar_intento(cuit, num)
+                    d.anotar_codigo(cuit, num, cod)
+                    if i % 5 == 0 or i == len(faltan):
+                        d.guardar()
+                        q.put(("listo", None))
+                d.guardar()
+                q.put(("fin", None))
+            threading.Thread(target=hilo, daemon=True).start()
+
+        def revisar_cola() -> None:
+            if not v.winfo_exists():
+                return
+            try:
+                while True:
+                    tipo, dato = q.get_nowait()
+                    if tipo == "avance":
+                        lbl_leyendo.configure(text=f"Leyendo el código de cliente de las facturas de antes: "
+                                                   f"{dato[0]} de {dato[1]} (se puede usar igual mientras tanto)")
+                    elif tipo in ("listo", "fin"):
+                        elegido = estado["elegido"]
+                        cargar()
+                        if elegido:  # sigue elegido el mismo cliente (ahora quizá con código)
+                            estado["elegido"] = next((c for c in estado["clientes"]
+                                                      if set(c.cuits) & set(elegido.cuits)), None)
+                            pintar_lista()
+                        if tipo == "fin":
+                            estado["leyendo"] = False
+                            lbl_leyendo.configure(text="")
+                            leer_viejas()  # los que siguen sin código: con otras facturas suyas
+            except queue.Empty:
+                pass
+            v.after(300, revisar_cola)
+
+        def al_escribir(_e=None) -> None:
+            if estado.get("pendiente"):
+                v.after_cancel(estado["pendiente"])
+            estado["pendiente"] = v.after(250, pintar_lista)
+
+        caja.bind("<KeyRelease>", al_escribir)
+        caja.bind("<Return>", lambda e: pintar_lista())
+        lista.bind("<<TreeviewSelect>>", lambda e: elegir(estado["visibles"][int(lista.selection()[0])])
+                   if lista.selection() else None)
+
+        def buscar(texto: str) -> None:
+            caja.delete(0, "end")
+            caja.insert(0, texto)
+            pintar_lista()
+        v.buscar = buscar
+        cargar()
+        elegir(None)
+        if consulta:
+            buscar(consulta)
+        caja.focus_set()
+        revisar_cola()
+        v.after(800, leer_viejas)
 
     # ================= actualizar el programa sin entrar a GitHub =================
     def _buscar_version(self) -> None:

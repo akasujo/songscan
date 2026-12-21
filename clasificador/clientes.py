@@ -63,6 +63,11 @@ def elegir_nombre(lecturas: list[str]) -> str | None:
 
 _LECTURAS = "_lecturas_ocr"  # en el mismo archivo: CUIT -> {número de factura: nombre leído}
 _A_MANO = "_a_mano"           # CUIT -> nombre escrito por una persona en la ventana (manda sobre lo demás)
+# Código de cliente (ver codigos.py): CUIT -> {factura: código leído}, CUIT -> código de Tango,
+# CUIT -> código escrito a mano, y CUIT -> facturas viejas que ya se intentaron leer (para no repetir).
+_CODIGOS, _COD_TANGO, _COD_A_MANO, _COD_INTENTADOS = "_codigos", "_codigos_tango", "_codigos_a_mano", "_codigos_intentados"
+_EXTRAS = (("lecturas", _LECTURAS), ("a_mano", _A_MANO), ("codigos", _CODIGOS), ("codigos_tango", _COD_TANGO),
+           ("codigos_a_mano", _COD_A_MANO), ("intentados", _COD_INTENTADOS))
 
 
 class Directorio:
@@ -77,7 +82,12 @@ class Directorio:
             self.datos = {}
         self.lecturas: dict[str, dict[str, str]] = self.datos.pop(_LECTURAS, None) or {}
         self.a_mano: dict[str, str] = self.datos.pop(_A_MANO, None) or {}
+        self.codigos: dict[str, dict[str, str]] = self.datos.pop(_CODIGOS, None) or {}
+        self.codigos_tango: dict[str, str] = self.datos.pop(_COD_TANGO, None) or {}
+        self.codigos_a_mano: dict[str, str] = self.datos.pop(_COD_A_MANO, None) or {}
+        self.intentados: dict[str, list[str]] = self.datos.pop(_COD_INTENTADOS, None) or {}
         self.cambio = False
+        self._borrados: dict[str, set] = {}  # lo que se borró a mano (al guardar no vuelve desde el archivo)
 
     def nombre(self, cuit: str | None) -> str | None:
         """Lo escrito a mano o, si no, lo aprendido de Tango."""
@@ -91,6 +101,7 @@ class Directorio:
             self.cambio = True
         elif not nombre and cuit in self.a_mano:
             del self.a_mano[cuit]
+            self._borrados.setdefault("a_mano", set()).add(cuit)
             self.cambio = True
 
     def aprender(self, cuit: str | None, nombre: str | None) -> None:
@@ -109,11 +120,62 @@ class Directorio:
     def nombre_leido(self, cuit: str | None) -> str | None:
         return elegir_nombre(list(self.lecturas.get(cuit or "", {}).values()))
 
+    # ---- código de cliente ----
+    def anotar_codigo(self, cuit: str | None, factura: str, codigo: str | None) -> None:
+        """Una lectura por factura (como los nombres): rehacer una tanda no suma votos de más."""
+        codigo = re.sub(r"\D", "", codigo or "")
+        if cuit and factura and codigo and self.codigos.get(cuit, {}).get(factura) != codigo:
+            self.codigos.setdefault(cuit, {})[factura] = codigo
+            self.cambio = True
+
+    def aprender_codigo_tango(self, cuit: str | None, codigo: str | None) -> None:
+        codigo = re.sub(r"\D", "", codigo or "")
+        if cuit and codigo and self.codigos_tango.get(cuit) != codigo:
+            self.codigos_tango[cuit] = codigo
+            self.cambio = True
+
+    def poner_codigo_a_mano(self, cuit: str, codigo: str) -> None:
+        """Código escrito en la ventana. Vacío: se borra y vuelve a usarse el de Tango o el leído."""
+        codigo = re.sub(r"\D", "", codigo or "")
+        if codigo and self.codigos_a_mano.get(cuit) != codigo:
+            self.codigos_a_mano[cuit] = codigo
+            self.cambio = True
+        elif not codigo and cuit in self.codigos_a_mano:
+            del self.codigos_a_mano[cuit]
+            self._borrados.setdefault("codigos_a_mano", set()).add(cuit)
+            self.cambio = True
+
+    def anotar_intento(self, cuit: str, factura: str) -> None:
+        if factura not in self.intentados.setdefault(cuit, []):
+            self.intentados[cuit].append(factura)
+            self.cambio = True
+
+    def codigo(self, cuit: str | None) -> str | None:
+        """El código del CUIT: a mano > Tango > el más leído entre sus facturas."""
+        from .codigos import elegir
+        cuit = cuit or ""
+        return (self.codigos_a_mano.get(cuit) or self.codigos_tango.get(cuit)
+                or elegir(self.codigos.get(cuit, {}).values()))
+
     def guardar(self) -> None:
+        """Junta lo nuevo con lo que hay en el archivo: la ventana «Clientes» y el procesamiento de una tanda pueden
+        estar aprendiendo a la vez, y ninguno tiene que pisar lo del otro. Lo borrado a mano se respeta."""
         if self.cambio:
             self.ruta.parent.mkdir(parents=True, exist_ok=True)
-            datos = dict(self.datos, **({_LECTURAS: self.lecturas} if self.lecturas else {}),
-                         **({_A_MANO: self.a_mano} if self.a_mano else {}))
+            disco = Directorio(self.ruta.parent)
+            for attr in ("datos", "a_mano", "codigos_tango", "codigos_a_mano"):
+                junto = dict(getattr(disco, attr), **getattr(self, attr))
+                for cuit in self._borrados.get(attr, ()):
+                    junto.pop(cuit, None)
+                setattr(self, attr, junto)
+            for attr in ("lecturas", "codigos"):
+                junto = {c: dict(v) for c, v in getattr(disco, attr).items()}
+                for cuit, v in getattr(self, attr).items():
+                    junto.setdefault(cuit, {}).update(v)
+                setattr(self, attr, junto)
+            for cuit, v in disco.intentados.items():
+                self.intentados[cuit] = list(dict.fromkeys(v + self.intentados.get(cuit, [])))
+            datos = dict(self.datos, **{clave: getattr(self, attr) for attr, clave in _EXTRAS if getattr(self, attr)})
             self.ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=1, sort_keys=True),
                                  encoding="utf-8")
             self.cambio = False
@@ -134,6 +196,10 @@ def completar_clientes(res: Resultado, cfg: Config, directorio: Directorio, tang
         t = tango.get(g.numero)
         if t and t.razon_social and cuit:
             directorio.aprender(cuit, t.razon_social)
+        if t and t.cod_cli and cuit:
+            directorio.aprender_codigo_tango(cuit, t.cod_cli)
+        if cuit:
+            directorio.anotar_codigo(cuit, g.numero, next((p.cod_cliente for p in g.copias if p.cod_cliente), None))
     # 2. Juntar las razones sociales leídas por OCR (una por factura), para votar por CUIT.
     ocr_de: dict[str, str | None] = {}
     for g in res.grupos:

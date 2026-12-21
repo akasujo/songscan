@@ -8,6 +8,7 @@ from pathlib import Path
 from . import ocr as ocr_mod
 from .catalogo import (TipoDocumento, cargar_catalogo, clasificar, digitos_ok, extraer, firmas_catalogo,
                        normalizar_comprobante, palabras_clave)
+from .codigos import leer_codigo_imagen
 from .config import Config
 from .cuit import buscar_cuits, cuit_valido
 from .imagen import rasterizar, rotar
@@ -144,6 +145,7 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
         p.confianza = 1.0 if metodo_qr == "QR" else 0.95
         p.copia = _detectar_copia(texto, rotar(img, rot), cfg.idioma_ocr)
         _aplicar_extra(p, texto, propio, cfg)
+        p.cod_cliente = leer_codigo_imagen(rotar(img, rot), texto, cfg.idioma_ocr)
         return p
 
     if qr:  # QR de ARCA de otro emisor: no es nuestro.
@@ -177,6 +179,7 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
         p.cuit_receptor = _cuit_cliente(texto, cfg)
         p.cliente = cfg.clientes.get(p.cuit_receptor or "")
         _aplicar_extra(p, texto, tipo, cfg)
+        p.cod_cliente = leer_codigo_imagen(rotar(img, rot), texto, cfg.idioma_ocr)
         return p
 
     # Si el número de factura no tiene la cantidad de dígitos esperada, el OCR

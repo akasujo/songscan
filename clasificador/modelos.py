@@ -46,6 +46,7 @@ class Pagina:
     importe: Optional[float] = None
     cuit_receptor: Optional[str] = None
     cliente: Optional[str] = None
+    cod_cliente: Optional[str] = None    # código de cliente impreso junto a la razón social (ver codigos.py)
     orden_compra: Optional[str] = None
     remitos: list[str] = field(default_factory=list)  # remitos propios que figuran en la factura
     entregar_en: Optional[str] = None

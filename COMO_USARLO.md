@@ -88,6 +88,17 @@
      anotación "asociado a mano". Si se elige una factura de otra tanda, el documento se agrega al PDF de
      esa factura. Las correcciones quedan en `.correcciones.json` de la carpeta de resultados (por el
      contenido de cada hoja: valen aunque se rehaga la tanda). **Los escaneos no se tocan.**
+   - **Clientes** muestra la lista de clientes con su **código** (el de Tango, el que la factura imprime entre
+     paréntesis al lado de la razón social: Cencosud es 100200), nombre y CUIT. Escribiendo el código, el
+     nombre o el CUIT aparece el cliente y todas sus facturas y notas de todas las tandas, la más nueva
+     primero, con sus documentos. Se puede elegir un mes, abrir cada PDF (doble clic), **juntar todo en un
+     PDF** o **pasarlo a Excel** (quedan en `<resultados>/Clientes/<código> <cliente>/`; son copias). Escribir
+     el código en el buscador de arriba también lo encuentra.
+     El código sale de Tango si se cargó el Excel; si no, se lee de las facturas y se elige el que más se
+     repite entre las del mismo CUIT. Si las lecturas no coinciden, el código se muestra con «?» y dice
+     «para revisar»: con **Cambiar código** se escribe el bueno (manda sobre lo leído). Las facturas que ya
+     estaban procesadas no hace falta procesarlas de nuevo: al abrir «Clientes» se lee el código de unas
+     pocas facturas de cada cliente, en segundo plano.
    - **📊 Resumen mensual** arma y abre `Resumen mensual por cliente.xlsx` (se actualiza solo después de
      cada tanda): una hoja por mes con una fila por cliente (facturas, importe, con y sin documentos, con
      problemas, con diferencias, notas de crédito y débito, neto) y una hoja *Detalle* para filtrar.

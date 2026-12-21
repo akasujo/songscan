@@ -216,3 +216,18 @@ invalidar la caché.
   espera que se cierre la ventana, baja `bajar_e_instalar.ps1` y lo corre con la carpeta del programa; `instalar.ps1`
   vuelve a abrir el programa al final.
 - `docs/Cómo songscan lee cada factura.pdf`: explicación para el usuario (datos inventados), hecha con HTML + Playwright.
+- Código de cliente y ventana «Clientes» (1.15, pedido «buscar todos los documentos de una empresa con el código que
+  está en la factura, Cencosud es 100200»): `clasificador/codigos.py`. La factura lo imprime entre paréntesis tras
+  «RAZON SOCIAL:» con letra de máquina; el OCR confunde cifras con letras («(UUU/UU)» = 000700) y en muchas se saltea
+  el renglón (toca la línea del recuadro), por eso `leer_codigo_imagen` mira el texto y, si no, solo esa franja sin
+  líneas (`_franja`), y `_CIFRAS` traduce las confusiones. Con 409 facturas reales: 225 leídas y el votado por CUIT
+  dio bien en todos los clientes conocidos. Código de una fila (`codigo_de_fila`): a mano > COD_CLI de Tango >
+  votado del CUIT (la lectura suelta de una factura NO, partiría al cliente); se muestra como está impreso (6 cifras)
+  y se compara sin ceros (`normal`). `dudoso` (lecturas que no coinciden o que no son de 6 cifras) → «?» y «para
+  revisar». Se guarda en `.clientes.json` (`_codigos`, `_codigos_tango`, `_codigos_a_mano`, `_codigos_intentados`).
+  Campo nuevo `Pagina.cod_cliente` para lo que se analiza desde ahora; NO se subió `VERSION_ANALISIS` ni se tocó el
+  YAML de la factura (eso habría vuelto a leer todas las facturas): lo viejo se completa al abrir «Clientes» leyendo
+  hasta 3 facturas por CUIT sin código (`pendientes`, `leer_de_pdf`, en un hilo, hasta 3 vueltas). `App._clientes`
+  (lista, comprobantes, mes, Abrir PDF, Juntar en un PDF y Excel en `<salida>/Clientes/`, Cambiar código). El buscador
+  general reconoce el código y ofrece «Ver todo en Clientes».
+
