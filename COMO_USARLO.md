@@ -88,6 +88,12 @@
      anotación "asociado a mano". Si se elige una factura de otra tanda, el documento se agrega al PDF de
      esa factura. Las correcciones quedan en `.correcciones.json` de la carpeta de resultados (por el
      contenido de cada hoja: valen aunque se rehaga la tanda). **Los escaneos no se tocan.**
+   - **Releer dudosas** (arriba, al lado de «Rehacer»): vuelve a leer, más despacio y con más cuidado, solo
+     las hojas de la tanda de las que el programa no está seguro (facturas sin código QR leído, hojas sin
+     identificar, documentos sin el número de factura o con un número dudoso, y lo que quedó «para mirar» o
+     en Otros). Las demás no se vuelven a leer, así que tarda poco. Cada hoja se relee una sola vez: si se
+     toca de nuevo, ya no hay nada para releer. Si la lectura nueva no sale mejor, queda la de antes. El
+     registro dice cuántas se leyeron mejor.
    - **Clientes** muestra la lista de clientes con su **código** (el de Tango, el que la factura imprime entre
      paréntesis al lado de la razón social: Cencosud es 100200), nombre y CUIT. Escribiendo el código, el
      nombre o el CUIT aparece el cliente y todas sus facturas y notas de todas las tandas, la más nueva

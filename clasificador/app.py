@@ -240,7 +240,7 @@ class Empresa:
         self.clave, self.nombre, self.cfg, self.madre, self.salida = clave, nombre, cfg, madre, salida
         self.tandas: dict[str, Tanda] = {}
         self.tarjetas: dict[str, dict] = {}   # solo la empresa que se ve tiene tarjetas dibujadas
-        self.cola_tandas: list[tuple[str, bool]] = []
+        self.cola_tandas: list[tuple[str, bool | str]] = []
         self.seleccion: str | None = None
         self.indices: dict = {}
         self.firma_tango = "sin revisar"
@@ -752,7 +752,8 @@ class App(*Base):
         self.lbl_insignia.pack(side="left", padx=12)
         self.btn_corregir = self._boton(top, "Corregir", self._corregir, primario=True, ancho=100)
         self._botones_tanda = []
-        for texto, corto, cmd in (("Rehacer", "Rehacer", self._rehacer),
+        for texto, corto, cmd in (("Releer dudosas", "Dudosas", self._releer_dudosas),
+                                  ("Rehacer", "Rehacer", self._rehacer),
                                   ("Procesar ahora", "Procesar", self._procesar_ahora),
                                   ("Abrir carpeta", "Carpeta", self._abrir_resultado),
                                   ("Excel", "Excel", self._abrir_indice)):
@@ -1054,8 +1055,9 @@ class App(*Base):
         t.filas = _leer_indice(self.salida / t.nombre)
         t.estado = "problemas" if any(_clase(f) == "Con problemas" for f in t.filas) else "lista"
 
-    def _encolar(self, nombre: str, forzar: bool = False, rapida: bool = False) -> None:
-        """`rapida`: para aplicar una corrección a mano. Pasa primera en la cola (aunque la tanda se esté
+    def _encolar(self, nombre: str, forzar: bool | str = False, rapida: bool = False) -> None:
+        """`forzar`: True rehace la tanda; "dudosas" la rehace releyendo a fondo las hojas dudosas.
+        `rapida`: para aplicar una corrección a mano. Pasa primera en la cola (aunque la tanda se esté
         procesando: va de nuevo apenas termine) y no muestra «Leyendo ahora» ni vacía la tabla."""
         t = self.tandas.get(nombre)
         if t is None:
@@ -1121,7 +1123,7 @@ class App(*Base):
         threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos, e.salida, e.cfg, otras),
                          daemon=True).start()
 
-    def _trabajo(self, nombre: str, ruta: Path, forzar: bool, archivos: list[str] | None,
+    def _trabajo(self, nombre: str, ruta: Path, forzar: bool | str, archivos: list[str] | None,
                  salida: Path, cfg, otras: list | None = None, en_vivo: bool = True) -> None:
         m = self.mensajes
         aviso = lambda txt: m.put(("log", txt))  # noqa: E731
@@ -1132,7 +1134,8 @@ class App(*Base):
                     nombres = set(archivos)
                     extra = {"nombre": nombre, "entradas": [e for e in listar(ruta, recursivo=False, aviso=aviso)
                                                             if e.rel in nombres]}
-                res, _ = procesar_lote(ruta, salida, cfg, forzar=forzar, aviso=aviso,
+                res, _ = procesar_lote(ruta, salida, cfg, forzar=bool(forzar), aviso=aviso,
+                                       releer_dudosas=forzar == "dudosas",
                                        progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))),
                                        detener=self._detener.is_set,
                                        al_leer=(lambda p: m.put(("hoja", (nombre, p)))) if en_vivo else None,
@@ -1538,6 +1541,21 @@ class App(*Base):
             if t.estado != "procesando":
                 t.estado = "pendiente"
             self._encolar(self.seleccion, forzar=True)
+            self._dibujar_tandas()
+            self._arrancar()
+
+    def _releer_dudosas(self) -> None:
+        """Rehace la tanda volviendo a leer, más despacio y una sola vez, solo las hojas que no quedaron
+        seguras (sin QR, sin identificar, con el número dudoso o en Otros). Lo demás no se vuelve a leer."""
+        if self.seleccion and messagebox.askyesno(
+                TITULO, f"¿Volver a leer con más cuidado las hojas dudosas de «{self.seleccion}»?\n\n"
+                "Se leen solo las hojas que no quedaron seguras (sin QR, sin identificar, con el número "
+                "dudoso o en Otros), más despacio. Las demás no se vuelven a leer.\n"
+                "Cada hoja se relee una sola vez. Los escaneos originales no se tocan."):
+            t = self.tandas[self.seleccion]
+            if t.estado != "procesando":
+                t.estado = "pendiente"
+            self._encolar(self.seleccion, forzar="dudosas")
             self._dibujar_tandas()
             self._arrancar()
 

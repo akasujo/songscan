@@ -111,10 +111,12 @@ class Cache:
             return d
         return d if d.get("_firma") == firma_de_tipo(d.get("tipo", ""), self.firmas) else None
 
-    def guardar(self, p: Pagina) -> None:
+    def guardar(self, p: Pagina, a_fondo: bool = False) -> None:
         d = p.a_dict()
         if self.firmas is not None:
             d["_firma"] = firma_de_tipo(p.tipo, self.firmas)
+        if a_fondo:
+            d["_a_fondo"] = True  # ya se releyó a fondo: «Releer dudosas» no la vuelve a leer
         self.datos[f"{p.hash}#{p.pagina}"] = d
 
     def escribir(self) -> None:
@@ -123,6 +125,38 @@ class Cache:
         tmp.write_text(json.dumps({"version": VERSION_ANALISIS, "paginas": self.datos}, ensure_ascii=False),
                        encoding="utf-8")
         tmp.replace(self.ruta)
+
+
+_AVISOS_DUDOSOS = ("Lectura dudosa", "Número releído", "No se pudo")
+
+
+def es_dudosa(d: dict | None, con_ref: set[str] | None = None) -> bool:
+    """Hoja ya analizada (dict de la caché) que el programa no leyó con total seguridad: sin QR, sin
+    identificar, sin el número de factura o con un número dudoso. Las que se releen con «Releer dudosas».
+    `con_ref`: los tipos de documento que traen el número de su factura (los demás, como los remitos de
+    Corporación o los informes de INC, nunca lo traen: que falte no es duda)."""
+    if not d:
+        return False
+    avisos = d.get("avisos") or []
+    if any("otro emisor" in a for a in avisos):
+        return False  # se sabe bien qué es: una factura de otra empresa
+    if d.get("tipo", "desconocido") == "desconocido":
+        return True
+    if any(a.startswith(_AVISOS_DUDOSOS) for a in avisos):
+        return True
+    if d.get("propio"):
+        return (d.get("confianza") or 0) < 0.95  # factura sin QR: número por OCR
+    if con_ref is not None and d.get("tipo") not in con_ref:
+        return False
+    return not d.get("factura_ref") and not d.get("otro") and (d.get("confianza") or 0) < 0.5
+
+
+def mejor(nueva: Pagina, vieja: Pagina) -> bool:
+    """¿La relectura a fondo salió mejor que la lectura anterior? Ante la duda se queda la anterior."""
+    def puntaje(p: Pagina):
+        return (p.tipo != "desconocido", p.confianza or 0, bool(p.numero or p.factura_ref),
+                -sum(a.startswith(_AVISOS_DUDOSOS) for a in p.avisos))
+    return puntaje(nueva) > puntaje(vieja)
 
 
 class Detenido(Exception):
@@ -137,7 +171,7 @@ def _revisar(detener: Callable[[], bool] | None) -> None:
 def _hoja_fallida(args, motivo: str) -> Pagina:
     """Hoja que no se pudo analizar: queda como desconocida (va a Otros con el motivo) y no se guarda
     en la caché, así la próxima corrida la vuelve a intentar."""
-    ruta, pagina, rel, hash_, carpeta, _cfg = args
+    ruta, pagina, rel, hash_, carpeta = args[:5]
     p = Pagina(archivo=rel, pagina=pagina, hash=hash_, carpeta=carpeta)
     p.avisos.append(f"No se pudo leer esta hoja ({motivo}). Volver a escanearla o probar con «Rehacer».")
     p.fallida = True  # no es un campo: no va a la caché
@@ -145,11 +179,18 @@ def _hoja_fallida(args, motivo: str) -> Pagina:
 
 
 def _trabajo(args):
-    ruta, pagina, rel, hash_, carpeta, cfg = args
+    ruta, pagina, rel, hash_, carpeta, cfg = args[:6]
+    a_fondo = len(args) > 6 and args[6]
     try:
-        return analizar_pagina(Path(ruta), pagina, rel, hash_, carpeta, cfg)
+        return analizar_pagina(Path(ruta), pagina, rel, hash_, carpeta, cfg, a_fondo=a_fondo)
     except Exception as e:  # una hoja rara no tiene que frenar toda la tanda
         return _hoja_fallida(args, f"{type(e).__name__}: {e}"[:200])
+
+
+def _que_es(p: Pagina) -> str:
+    if p.propio:
+        return f"{p.tipo_nombre or 'comprobante'} {p.numero or 'sin número'} ({p.metodo})"
+    return f"{p.tipo_nombre or p.tipo}" + (f" de la factura {p.factura_ref}" if p.factura_ref else "")
 
 
 def _clave(t) -> tuple[str, int]:
@@ -197,15 +238,22 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
                       aviso: Callable[[str], None] = print,
                       progreso: Callable[[int, int], None] | None = None,
                       detener: Callable[[], bool] | None = None,
-                      al_leer: Callable[[Pagina], None] | None = None) -> list[Pagina]:
+                      al_leer: Callable[[Pagina], None] | None = None,
+                      releer: set[str] | None = None) -> list[Pagina]:
     """`progreso(hechas, total)` se llama después de cada página analizada (para la ventana).
     Si `detener()` da verdadero, se corta entre hoja y hoja con `Detenido` (lo leído queda en la caché).
-    `al_leer(pagina)` recibe cada hoja apenas está (también las de la caché): la vista en vivo de la ventana."""
-    pendientes, resultados = [], {}
+    `al_leer(pagina)` recibe cada hoja apenas está (también las de la caché): la vista en vivo de la ventana.
+    `releer`: claves «hash#página» de hojas ya leídas que se vuelven a leer a fondo (una sola vez: quedan
+    marcadas en la caché). Se queda la lectura nueva solo si salió mejor (`mejor`)."""
+    pendientes, resultados, viejas = [], {}, {}
+    releer = releer or set()
     for e in entradas:
         for i in range(e.paginas):
             previo = cache.obtener(e.hash, i) if cache else None
-            if previo:
+            if previo and f"{e.hash}#{i}" in releer and not previo.get("_a_fondo"):
+                viejas[(e.rel, i)] = Pagina.de_dict(previo)
+                pendientes.append((str(e.ruta), i, e.rel, e.hash, e.carpeta, cfg, True))
+            elif previo:
                 p = Pagina.de_dict(previo)
                 p.archivo, p.carpeta = e.rel, e.carpeta  # el mismo archivo pudo cambiar de lugar
                 resultados[(e.rel, i)] = p
@@ -214,13 +262,25 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
             else:
                 pendientes.append((str(e.ruta), i, e.rel, e.hash, e.carpeta, cfg))
     if pendientes:
-        aviso(f"Analizando {len(pendientes)} páginas ({len(resultados)} ya estaban analizadas)...")
+        nuevas = len(pendientes) - len(viejas)
+        if nuevas:
+            aviso(f"Analizando {nuevas} páginas ({len(resultados) + len(viejas)} ya estaban analizadas)...")
+        if viejas:
+            aviso(f"Releyendo a fondo {len(viejas)} hojas dudosas (las otras {len(resultados)} no se vuelven a leer)...")
         os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+        mejoradas = []
 
         def guardar(p: Pagina) -> None:
+            vieja = viejas.get((p.archivo, p.pagina))
+            if vieja is not None:
+                if getattr(p, "fallida", False) or not mejor(p, vieja):
+                    vieja.archivo, vieja.carpeta = p.archivo, p.carpeta
+                    p = vieja  # no salió mejor: queda lo de antes (y no se vuelve a intentar)
+                else:
+                    mejoradas.append(p)
             resultados[(p.archivo, p.pagina)] = p
             if cache and not getattr(p, "fallida", False):
-                cache.guardar(p)
+                cache.guardar(p, a_fondo=vieja is not None)
             if al_leer:
                 al_leer(p)
             if progreso:
@@ -253,4 +313,8 @@ def analizar_entradas(entradas: list[Entrada], cfg: Config, cache: Cache | None 
         finally:
             if cache:
                 cache.escribir()  # lo ya leído no se pierde aunque algo falle
+        if viejas:
+            aviso(f"  Se leyeron mejor {len(mejoradas)} de {len(viejas)} hojas dudosas.")
+            for p in mejoradas:
+                aviso(f"    {p.archivo}, hoja {p.pagina + 1}: {_que_es(p)}")
     return [resultados[(e.rel, i)] for e in entradas for i in range(e.paginas)]

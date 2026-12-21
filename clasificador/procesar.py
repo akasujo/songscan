@@ -16,7 +16,7 @@ from . import tango
 from .catalogo import cargar_catalogo, firma_de_tipo, firmas_catalogo
 from .clientes import Directorio, completar_clientes, nombres_aprendidos
 from .config import Config
-from .escaneo import Cache, Detenido, Entrada, analizar_entradas, listar
+from .escaneo import Cache, Detenido, Entrada, analizar_entradas, es_dudosa, listar
 from .exportar import POR_DIA, exportar
 from .reportar import escribir_indice, escribir_leeme, escribir_log, fila_grupo
 from . import agregados, correcciones, empresas
@@ -123,6 +123,21 @@ def _pasar_a_otras_empresas(paginas, entradas, cfg: Config, lote: str, otras, av
     return sorted(quedan, key=lambda p: orden[id(p)]), avisos
 
 
+def hojas_dudosas(entradas: list[Entrada], cache: Cache, destino: Path, cfg: Config | None = None) -> set[str]:
+    """Claves «hash#página» de las hojas de la tanda que el programa no leyó con total seguridad y todavía no
+    se releyeron a fondo: las dudosas por sí solas (`escaneo.es_dudosa`) y las de las facturas o documentos
+    que quedaron con un problema o en Otros (`.para_corregir.json` de la tanda)."""
+    claves = {f"{e.hash}#{i}" for e in entradas for i in range(e.paginas)}
+    con_ref = None
+    if cfg is not None:
+        con_ref = {t.id for t in cargar_catalogo(cfg.catalogo) if any(c.nombre == "factura_ref" for c in t.campos)}
+    out = {k for k in claves if es_dudosa(cache.datos.get(k), con_ref)}
+    for it in _leer_json(destino / correcciones.PARA_CORREGIR).get("items", []):
+        if it.get("problema") or it.get("en_otros"):
+            out.update(k for k in it.get("claves", []) if k in claves)
+    return {k for k in out if k in cache.datos and not cache.datos[k].get("_a_fondo")}
+
+
 def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False,
                   aviso: Callable[[str], None] = print,
                   progreso: Callable[[int, int], None] | None = None,
@@ -130,8 +145,12 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
                   espera_min: float = 0, memo: dict | None = None,
                   detener: Callable[[], bool] | None = None,
                   al_leer: Callable | None = None,
-                  otras_empresas: list | None = None) -> tuple[Resultado | None, Path]:
+                  otras_empresas: list | None = None,
+                  releer_dudosas: bool = False) -> tuple[Resultado | None, Path]:
     """Procesa un lote.
+
+    `releer_dudosas` (botón «Releer dudosas»): rehace la tanda volviendo a leer, a fondo y una sola vez, solo
+    las hojas que no quedaron seguras (`hojas_dudosas`); el resto sale de la caché.
 
     `otras_empresas` (empresas.Otra, con su carpeta de escaneos): las hojas de esas empresas que vengan en
     el lote se copian a su carpeta (empresas.py). Sin indicarlo, las del config.yaml que tengan carpeta_madre.
@@ -166,14 +185,19 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     manifiesto = _leer_json(destino / MANIFIESTO)
     facturas_tango, firma_tango = tango.cargar(salida)  # solo lectura del Excel exportado de Tango
     firmas = firmas_catalogo(cfg.catalogo)
-    if (not forzar and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA
+    if (not forzar and not releer_dudosas and manifiesto.get("hashes") == hashes and manifiesto.get("version_salida") == VERSION_SALIDA
             and manifiesto.get("tango", "") == firma_tango and catalogo_vigente(manifiesto, firmas)
             and not hay_que_rehacer(manifiesto, salida, lote)):
         aviso(f"El lote \"{lote}\" ya está procesado y no cambió: no se hace nada (usar --forzar para rehacerlo).")
         return None, destino
 
     cache = Cache(salida / ".cache_analisis.json", firmas)
-    paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso, detener, al_leer)
+    releer = None
+    if releer_dudosas:
+        releer = hojas_dudosas(entradas, cache, destino, cfg)
+        if not releer:
+            aviso("No quedan hojas dudosas sin releer a fondo: se rehace la tanda con lo ya leído.")
+    paginas = analizar_entradas(entradas, cfg, cache, aviso, progreso, detener, al_leer, releer)
     if detener and detener():  # antes de tocar la salida: la tanda queda como estaba
         raise Detenido("Procesamiento detenido por el usuario.")
     datos_corr = correcciones.leer(salida)

@@ -215,7 +215,7 @@ invalidar la caché.
   estilo). Al tocarlo (no mientras se procesa) corre una copia en TEMP de `actualizar.bat` (CRLF, `.gitattributes`):
   espera que se cierre la ventana, baja `bajar_e_instalar.ps1` y lo corre con la carpeta del programa; `instalar.ps1`
   vuelve a abrir el programa al final.
-- Corregir sin rehacer la tanda (1.16, pedido del usuario): «Guardar corrección» no cierra la ventana; la tanda va
+- Corregir sin rehacer la tanda (1.17, pedido del usuario): «Guardar corrección» no cierra la ventana; la tanda va
   primera en la cola (`_encolar(rapida=True)`, `Tanda.rapida`: sin «Leyendo ahora» ni vista en vivo, la tabla queda) y
   al terminar `_fin` avisa a la ventana (`App._al_terminar`), que muestra «Listo, ya quedó corregido» con «Ver la factura»
   y «Deshacer» (vuelve las correcciones a como estaban antes de ese guardado). Si se está leyendo otra tanda, dice que se
@@ -237,4 +237,12 @@ invalidar la caché.
   hasta 3 facturas por CUIT sin código (`pendientes`, `leer_de_pdf`, en un hilo, hasta 3 vueltas). `App._clientes`
   (lista, comprobantes, mes, Abrir PDF, Juntar en un PDF y Excel en `<salida>/Clientes/`, Cambiar código). El buscador
   general reconoce el código y ofrece «Ver todo en Clientes».
-
+- «Releer dudosas» (1.16, pedido «volver a procesar una sola vez si hay facturas con dudas, aprovechando que ya se
+  procesó»): `procesar_lote(releer_dudosas=True)` → `procesar.hojas_dudosas` (las de `escaneo.es_dudosa`: sin
+  identificar, factura sin QR, aviso de número dudoso, documento de un tipo con `factura_ref` que no lo leyó; más las
+  claves de los ítems de `.para_corregir.json` con problema o en Otros) → `analizar_entradas(releer=...)` las pasa por
+  `analizar_pagina(a_fondo=True)` (imagen a `dpi_reintento`, las 4 rotaciones, QR aunque no parezca factura con alta
+  a 1,25 × `dpi_reintento`, `_releer_campo` también si no apareció el número). Queda la lectura nueva solo si es
+  mejor (`escaneo.mejor`); igual la hoja queda con `_a_fondo` en la caché y no se relee más. No cambia la lectura
+  normal: no se subió `VERSION_ANALISIS`. En la ventana, `App._releer_dudosas` encola con `forzar="dudosas"`.
+  Con la salida de prueba del Drive (142 hojas): 6 releídas en ~1,5 min, una factura recuperada por QR.

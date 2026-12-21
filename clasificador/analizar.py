@@ -108,28 +108,34 @@ def _releer_campo(pdf: Path, pagina: int, rot: int, campo, cfg: Config) -> list[
     return lecturas
 
 
-def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpeta: str, cfg: Config) -> Pagina:
+def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpeta: str, cfg: Config,
+                    a_fondo: bool = False) -> Pagina:
+    """`a_fondo`: lectura más lenta y cuidadosa para las hojas dudosas (botón «Releer dudosas»): imagen con
+    más resolución, las 4 rotaciones, el QR buscado aunque la hoja no parezca factura, y el número de
+    factura de los documentos releído con otras imágenes también cuando no apareció."""
     _iniciar(cfg)
     tipos: list[TipoDocumento] = _estado["tipos"]
     propio: TipoDocumento | None = _estado["propio"]
     p = Pagina(archivo=archivo_rel, pagina=pagina, hash=hash_, carpeta=carpeta)
 
-    img = rasterizar(pdf, pagina, cfg.dpi)
+    dpi = cfg.dpi_reintento if a_fondo else cfg.dpi
+    dpi_alto = int(cfg.dpi_reintento * 1.25) if a_fondo else cfg.dpi_reintento
+    img = rasterizar(pdf, pagina, dpi)
 
     # 1. Intento rápido de QR (la mayoría de las facturas se resuelve acá).
     qr = buscar_qr_arca(img)
     metodo_qr = "QR" if qr else ""
 
     # 2. OCR con la rotación correcta.
-    texto, rot = ocr_mod.ocr_pagina(img, cfg.idioma_ocr, _estado["claves"])
+    texto, rot = ocr_mod.ocr_pagina(img, cfg.idioma_ocr, _estado["claves"], todas=a_fondo)
     p.rotacion = rot
     p.texto_leido = texto  # no es un campo: no va a la caché; lo usa el asistente para no leer dos veces
     tipo = clasificar(texto, tipos)
 
     # 3. Si parece un comprobante propio (o no se sabe qué es), insistir con el QR.
-    if not qr and (tipo is None or tipo.propio):
+    if not qr and (a_fondo or tipo is None or tipo.propio):
         recta = rotar(img, rot)
-        qr, metodo_qr = leer_qr_arca(recta, lambda: rotar(rasterizar(pdf, pagina, cfg.dpi_reintento), rot))
+        qr, metodo_qr = leer_qr_arca(recta, lambda: rotar(rasterizar(pdf, pagina, dpi_alto), rot))
 
     if qr and qr.cuit.replace("-", "") == cfg.cuit_emisor:
         p.propio = True
@@ -185,7 +191,8 @@ def analizar_pagina(pdf: Path, pagina: int, archivo_rel: str, hash_: str, carpet
     # Si el número de factura no tiene la cantidad de dígitos esperada, el OCR
     # probablemente se equivocó: se relee con otras versiones de la imagen.
     campo_ref = next((c for c in tipo.campos if c.nombre == "factura_ref"), None)
-    if campo_ref and not digitos_ok(campo_ref, datos.get("factura_ref_crudo")):
+    if campo_ref and (not digitos_ok(campo_ref, datos.get("factura_ref_crudo"))
+                      or (a_fondo and not datos.get("factura_ref"))):
         lecturas = _releer_campo(pdf, pagina, rot, campo_ref, cfg)
         if lecturas:
             elegido = max(set(lecturas), key=lecturas.count)
