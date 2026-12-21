@@ -98,8 +98,11 @@ def calidad(t: str) -> int:
     return sum(1 for w in _TOKEN.findall(normalizar(t)) if len(w) >= 3 and w in _COMUNES)
 
 
-def ocr_pagina(img: np.ndarray, idioma: str = "spa", palabras_clave: list[str] = ()) -> tuple[str, int]:
+def ocr_pagina(img: np.ndarray, idioma: str = "spa", palabras_clave: list[str] = (),
+               todas: bool = False) -> tuple[str, int]:
     """Devuelve (texto, rotación) eligiendo la orientación correcta.
+
+    `todas`: prueba siempre las 4 rotaciones (lectura a fondo de las hojas dudosas).
 
     Primero usa la sugerencia de Tesseract (OSD). Si el resultado no parece texto
     legible o no aparece ninguna palabra clave del catálogo, prueba las otras
@@ -124,6 +127,6 @@ def ocr_pagina(img: np.ndarray, idioma: str = "spa", palabras_clave: list[str] =
         # Si aparecen varias frases del catálogo, o muchas palabras comunes (un texto de costado o al
         # revés casi no tiene ninguna), la orientación es correcta: no hace falta probar las otras.
         # Esto ahorra 3 de cada 4 lecturas en la mayoría de las hojas.
-        if (claves >= 2 and p >= 30) or calidad(t) >= DERECHA_SEGURA:
+        if not todas and ((claves >= 2 and p >= 30) or calidad(t) >= DERECHA_SEGURA):
             break
     return candidatos[mejor_rot], mejor_rot
