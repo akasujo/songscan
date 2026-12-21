@@ -127,6 +127,7 @@ class Tanda:
     no_antes: float = 0.0              # si otro proceso tenía el candado, cuándo reintentar
     archivos: list[str] | None = None  # tanda del día: nombres de los PDF sueltos en la carpeta de escaneos
     vivo: Vista | None = None          # mientras se procesa: las facturas ya leídas (en_vivo.py)
+    rapida: bool = False               # se rehace por una corrección a mano: primera en la cola y sin vista en vivo
 
 
 def _leer_json(ruta: Path) -> dict:
@@ -306,6 +307,7 @@ class App(*Base):
         self.trabajando: str | None = None
         self._detener = threading.Event()  # «Detener»: el motor corta entre hoja y hoja
         self.mensajes: queue.Queue = queue.Queue()
+        self._al_terminar: dict[tuple[str, str], list] = {}  # (empresa, tanda) -> a quién avisar cuando termine
         self.orden = ("fecha", False)  # por día y después por cliente
         self.filas_vista: list[dict] = []
         self._busqueda_pendiente = None
@@ -1052,9 +1054,20 @@ class App(*Base):
         t.filas = _leer_indice(self.salida / t.nombre)
         t.estado = "problemas" if any(_clase(f) == "Con problemas" for f in t.filas) else "lista"
 
-    def _encolar(self, nombre: str, forzar: bool = False) -> None:
+    def _encolar(self, nombre: str, forzar: bool = False, rapida: bool = False) -> None:
+        """`rapida`: para aplicar una corrección a mano. Pasa primera en la cola (aunque la tanda se esté
+        procesando: va de nuevo apenas termine) y no muestra «Leyendo ahora» ni vacía la tabla."""
         t = self.tandas.get(nombre)
-        if t is None or t.estado == "procesando" or any(n == nombre for n, _ in self.cola_tandas):
+        if t is None:
+            return
+        if rapida:
+            t.rapida = True
+            self.cola_tandas[:] = [x for x in self.cola_tandas if x[0] != nombre]
+            self.cola_tandas.insert(0, (nombre, False))
+            if t.estado != "procesando":
+                t.estado = "en_cola"
+            return
+        if t.estado == "procesando" or any(n == nombre for n, _ in self.cola_tandas):
             return
         self.cola_tandas.append((nombre, forzar))
         t.estado = "en_cola"
@@ -1077,6 +1090,17 @@ class App(*Base):
         self.trabajando, self.emp_trabajo = nombre, e
         self._pintar_pestanas()
         t.estado, t.progreso, t.intentada, t.mensaje = "procesando", (0, 0), t.firma, ""
+        otras = [Otra(o.clave, o.nombre, o.cfg.cuit_emisor, o.cfg.puntos_de_venta, o.madre)
+                 for o in self.empresas.values() if o is not e]  # hojas de la otra empresa: a su carpeta
+        if t.rapida:  # corrección a mano: lo leído está en la caché; la tabla queda a la vista mientras tanto
+            t.vivo = None
+            self._detener.clear()
+            self._dibujar_tandas()
+            self._actualizar_cabecera()
+            self._estado(f"Aplicando la corrección en «{nombre}»…")
+            threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos, e.salida, e.cfg, otras,
+                                                         False), daemon=True).start()
+            return
         try:
             directorio = Directorio(self.salida)
         except Exception:  # sin nombres aprendidos se ve el CUIT; no frena nada
@@ -1094,13 +1118,11 @@ class App(*Base):
         self._estado(f"⏳  Procesando «{nombre}»…")
         if self._se_ve() and self.seleccion in (None, nombre) and not self.vista_busqueda.winfo_ismapped():
             self._mostrar_tanda(nombre)  # así se ven aparecer las facturas a medida que se leen
-        otras = [Otra(o.clave, o.nombre, o.cfg.cuit_emisor, o.cfg.puntos_de_venta, o.madre)
-                 for o in self.empresas.values() if o is not e]  # hojas de la otra empresa: a su carpeta
         threading.Thread(target=self._trabajo, args=(nombre, t.ruta, forzar, t.archivos, e.salida, e.cfg, otras),
                          daemon=True).start()
 
     def _trabajo(self, nombre: str, ruta: Path, forzar: bool, archivos: list[str] | None,
-                 salida: Path, cfg, otras: list | None = None) -> None:
+                 salida: Path, cfg, otras: list | None = None, en_vivo: bool = True) -> None:
         m = self.mensajes
         aviso = lambda txt: m.put(("log", txt))  # noqa: E731
         try:
@@ -1113,7 +1135,8 @@ class App(*Base):
                 res, _ = procesar_lote(ruta, salida, cfg, forzar=forzar, aviso=aviso,
                                        progreso=lambda h, tot: m.put(("progreso", (nombre, h, tot))),
                                        detener=self._detener.is_set,
-                                       al_leer=lambda p: m.put(("hoja", (nombre, p))), otras_empresas=otras,
+                                       al_leer=(lambda p: m.put(("hoja", (nombre, p)))) if en_vivo else None,
+                                       otras_empresas=otras,
                                        **extra)
                 if res:
                     try:  # el resumen mensual queda siempre al día (nunca frena el procesamiento)
@@ -1196,6 +1219,23 @@ class App(*Base):
         self.tabla.yview_moveto(y)
 
     def _fin(self, nombre: str, resultado: str, error: str) -> None:
+        clave = (self.emp.clave, nombre)
+        if resultado == "ocupado":  # se reintenta sola: los avisos quedan esperando el próximo intento
+            esperan = list(self._al_terminar.get(clave, []))
+        else:
+            esperan = self._al_terminar.pop(clave, [])
+            if nombre in self.tandas:
+                self.tandas[nombre].rapida = False
+        try:
+            self._fin_tanda(nombre, resultado, error)
+        finally:
+            for avisar in esperan:  # p. ej. la ventana «Corregir», que muestra el resultado
+                try:
+                    avisar(resultado, error)
+                except Exception:
+                    traceback.print_exc()
+
+    def _fin_tanda(self, nombre: str, resultado: str, error: str) -> None:
         self.trabajando, self.emp_trabajo = None, None
         self._pintar_pestanas()
         if nombre in self.tandas:
@@ -1294,7 +1334,9 @@ class App(*Base):
         if not w:
             return
         texto, color, fondo = ESTADOS[t.estado]
-        if t.estado == "procesando" and t.progreso[1]:
+        if t.rapida and t.estado in ("procesando", "en_cola"):
+            texto = "Aplicando corrección…" if t.estado == "procesando" else "Corrección en espera"
+        elif t.estado == "procesando" and t.progreso[1]:
             texto = f"Procesando {100 * t.progreso[0] // t.progreso[1]}%"
         elif t.estado == "problemas":
             n = sum(1 for f in t.filas if _clase(f) == "Con problemas")
@@ -1377,6 +1419,8 @@ class App(*Base):
         if t is None:
             return
         texto, color, fondo = ESTADOS[t.estado]
+        if t.rapida and t.estado in ("procesando", "en_cola"):
+            texto = "Aplicando corrección…" if t.estado == "procesando" else "Corrección en espera"
         self.lbl_tanda.configure(text=t.nombre)
         self.lbl_insignia.configure(text=f"  {texto}  ", text_color=color, fg_color=fondo)
         sub = f"{t.n_pdf} PDF escaneados  ·  {t.ruta}"
@@ -1419,8 +1463,11 @@ class App(*Base):
                                     else "Con diferencias" if f.get("diferencias") and _clase(f) != "Con problemas"
                                     else _clase(f),))
         self.lbl_filtro.configure(text=f"{len(self.filas_vista)} de {len(t.filas)}" if t.filas else "")
-        if t.filas and t.estado != "procesando" and self.lbl_detalle.cget("text").startswith("Procesando…"):
+        if t.filas and t.estado != "procesando" and self.lbl_detalle.cget("text").startswith(("Procesando…",
+                                                                                              "Aplicando la")):
             self.lbl_detalle.configure(text="Doble clic en una factura para abrir su PDF.", text_color=GRIS)
+        elif t.estado == "procesando" and t.rapida:
+            self.lbl_detalle.configure(text="Aplicando la corrección… (es un momento)", text_color=GRIS)
         elif t.estado == "procesando" and t.filas:
             self.lbl_detalle.configure(text="Procesando… las facturas van apareciendo a medida que se leen; "
                                             "los PDF se arman al terminar.", text_color=GRIS)
@@ -1659,8 +1706,9 @@ class App(*Base):
     def _corregir(self) -> None:
         """Ventana para corregir a mano lo que el programa leyó o juntó mal: el número de una factura o nota,
         con qué factura va un documento, qué factura corrige una nota, mandar algo a Otros o deshacer una
-        corrección. Valida todo antes de guardar y muestra un resumen. Se guarda en .correcciones.json y la
-        tanda se rehace sola; los escaneos originales no se tocan."""
+        corrección. Valida todo antes de guardar y muestra un resumen. Se guarda en .correcciones.json y se aplica
+        enseguida sin cerrar la ventana (pasa primera en la cola y solo se reescriben los PDF que cambian); al
+        terminar dice qué quedó y ofrece «Deshacer». Los escaneos originales no se tocan."""
         if not self.seleccion:
             return
         nombre = self.seleccion
@@ -1685,14 +1733,28 @@ class App(*Base):
             messagebox.showinfo(TITULO, "Esta tanda se procesó con una versión anterior del programa. Tocá "
                                         "«Rehacer» (tarda unos segundos) y después «Corregir…» otra vez.")
             return
-        for i, it in enumerate(items):
-            it["_id"] = i
-        previas = correcciones.leer(self.salida)
+        emp, salida = self.emp, self.salida  # la ventana sigue siendo de esta empresa aunque se cambie de pestaña
         pvs = self.cfg.puntos_de_venta
-        conocidas = {f.get("numero", ""): t for t, f in self._todas_las_facturas()
-                     if f.get("numero") and not f["numero"].startswith(("NC", "ND", "SIN NUMERO"))}
         fila = self._fila_elegida()
-        de_la_fila = [it for it in items if fila and it.get("factura_de") == fila.get("numero")]
+        numero_fila = fila.get("numero") if fila else None
+        previas: dict = {}
+        conocidas: dict = {}
+        de_la_fila: list = []
+
+        def cargar() -> None:
+            """Lee lo que hay para corregir (después de aplicar una corrección, cambia)."""
+            nonlocal items, previas, conocidas, de_la_fila
+            nuevos = _leer_json(destino / correcciones.PARA_CORREGIR).get("items", [])
+            if nuevos and all("que" in it for it in nuevos):
+                items = nuevos
+            for i, it in enumerate(items):
+                it["_id"] = i
+            previas = correcciones.leer(salida)
+            with self._en(emp):
+                conocidas = {f.get("numero", ""): t for t, f in self._todas_las_facturas()
+                             if f.get("numero") and not f["numero"].startswith(("NC", "ND", "SIN NUMERO"))}
+            de_la_fila = [it for it in items if numero_fila and it.get("factura_de") == numero_fila]
+        cargar()
 
         SIN_CAMBIOS = "(sin cambios)"
         A_OTROS = "Mandar a Otros (no va con ninguna factura)"
@@ -1713,8 +1775,9 @@ class App(*Base):
         ctk.CTkLabel(v, font=(FUENTE, 13), justify="left", anchor="w", wraplength=940, text=(
             "1. Buscá lo que querés corregir (o elegí «Para revisar»).   2. Tocá «Ver» para mirar el papel.   "
             "3. Elegí o escribí el número correcto (alcanza con los últimos números, por ejemplo 50101).\n"
-            "Lo que quede en «(sin cambios)» no se toca. Antes de guardar se muestra un resumen. Los escaneos "
-            "originales nunca se modifican.")).pack(fill="x", padx=18, pady=(14, 6))
+            "Lo que quede en «(sin cambios)» no se toca. Antes de guardar se muestra un resumen; la corrección se "
+            "aplica enseguida y se puede deshacer. Los escaneos originales nunca se modifican.")).pack(
+            fill="x", padx=18, pady=(14, 6))
         barra = ctk.CTkFrame(v, fg_color="transparent")
         barra.pack(fill="x", padx=18, pady=(0, 6))
         modo = ctk.StringVar(value=("Factura elegida" if de_la_fila else "Para revisar"
@@ -1730,6 +1793,27 @@ class App(*Base):
         lbl_cuantos.pack(side="left")
         lista = ctk.CTkScrollableFrame(v, fg_color="transparent")
         lista.pack(fill="both", expand=True, padx=12)
+
+        # Franja de aviso: «Aplicando…», «Listo, ya quedó corregido» (con Ver la factura y Deshacer) o el error.
+        franja = ctk.CTkFrame(v, fg_color="transparent", corner_radius=12)
+        lbl_franja = ctk.CTkLabel(franja, text="", font=(FUENTE, _t(15)), justify="left", anchor="w",
+                                  text_color=TEXTO, wraplength=620)
+        lbl_franja.pack(side="left", fill="x", expand=True, padx=16, pady=12)
+        acciones_f = ctk.CTkFrame(franja, fg_color="transparent")
+        acciones_f.pack(side="right", padx=12, pady=10)
+
+        def avisar(tipo: str, texto: str, botones=()) -> None:
+            color, fondo = {"trabajando": (AZUL, AZUL_CLARO), "espera": (AMARILLO, AMARILLO_CLARO),
+                            "ok": (OK, OK_CLARO), "error": (ROJO, ROJO_CLARO)}[tipo]
+            franja.configure(fg_color=fondo, border_width=2, border_color=color)
+            lbl_franja.configure(text=texto)
+            for w in acciones_f.winfo_children():
+                w.destroy()
+            for texto_b, cmd, primario in botones:
+                self._boton(acciones_f, texto_b, cmd, primario=primario, ancho=150, alto=_t(42)).pack(
+                    side="left", padx=4)
+            if not franja.winfo_manager():
+                franja.pack(fill="x", padx=18, pady=(0, 8), before=lista._parent_frame)
 
         def visibles() -> list[dict]:
             q = re.sub(r"\D", "", caja.get()).lstrip("0")
@@ -1894,22 +1978,81 @@ class App(*Base):
             resumen = "Se van a hacer estos cambios:\n\n" + "\n".join(textos)
             if avisos:
                 resumen += "\n\nPrestá atención:\n" + "\n".join(avisos)
-            resumen += "\n\n¿Guardar y rehacer la tanda?"
+            resumen += "\n\n¿Guardar?"
             if not messagebox.askyesno(TITULO, resumen, parent=v):
                 return
             nuevas: dict[str, dict] = {}
             for it, cambio, quitar in cambios:
                 for k in it["claves"]:
                     nuevas[k] = correcciones.combinar(nuevas.get(k, previas.get(k)), cambio, quitar)
-            correcciones.guardar(self.salida, nuevas)
-            v.destroy()
-            self._registro(f"Corrección a mano en «{nombre}»: " + "; ".join(t.lstrip("• ") for t in textos))
-            t = self.tandas.get(nombre)
-            if t and t.estado != "procesando":
-                t.estado = "pendiente"
-            self._encolar(nombre)
-            self._dibujar_tandas()
+            antes = {k: previas.get(k) for k in nuevas}  # para «Deshacer»
+            correcciones.guardar(salida, nuevas)
+            with self._en(emp):
+                self._registro(f"Corrección a mano en «{nombre}»: " + "; ".join(t.lstrip("• ") for t in textos))
+            objetivo = next((c.get("factura") or c.get("numero") for _, c, _ in cambios
+                             if c.get("factura") or c.get("numero")), None)
+            aplicar(textos, antes, objetivo)
+
+        def pdf_de(numero: str | None) -> Path | None:
+            if not numero:
+                return None
+            f = next((f for f in _leer_indice(destino) if f.get("numero") == numero and f.get("ruta_salida")), None)
+            return destino / f["ruta_salida"] if f else None
+
+        def aplicar(textos: list[str], antes: dict | None, objetivo: str | None, deshecho: bool = False) -> None:
+            """Aplica lo guardado sin rehacer la tanda entera y, al terminar, muestra qué quedó."""
+            if nombre not in emp.tandas:
+                avisar("error", "La corrección quedó guardada, pero la tanda ya no está en la carpeta de escaneos, "
+                                "así que no se pudo aplicar.")
+                return
+            b_guardar.configure(state="disabled")
+            if self.trabajando and not (self.trabajando == nombre and self.emp_trabajo is emp):
+                avisar("espera", f"Guardado. Se aplica apenas termine de leer «{self.trabajando}».\n"
+                                 "Podés cerrar esta ventana: se aplica igual.")
+            else:
+                avisar("trabajando", "Guardado. Aplicando la corrección… (es un momento)")
+
+            def listo(resultado: str, error: str) -> None:
+                if not v.winfo_exists():
+                    return
+                if resultado == "ocupado":
+                    avisar("espera", "Guardado. Otra computadora (o la tarea de la noche) está procesando: la "
+                                     "corrección se aplica sola apenas termine. Podés cerrar esta ventana.")
+                    return
+                b_guardar.configure(state="normal")
+                if resultado not in ("ok", "nada"):
+                    avisar("error", f"La corrección quedó guardada, pero no se pudo aplicar: {error}\n"
+                                    "Cerrá esta ventana y tocá «Rehacer» en la tanda.")
+                    return
+                dibujados.clear()
+                elecciones.clear()
+                cargar()
+                caja.delete(0, "end")
+                dibujar()
+                botones = []
+                pdf = pdf_de(objetivo)
+                if pdf and pdf.exists():
+                    botones.append(("Ver la factura", lambda: _abrir(pdf), False))
+                if antes is not None:
+                    botones.append(("Deshacer", lambda: deshacer(antes), True))
+                titulo = ("Se deshizo. Todo quedó como estaba antes." if deshecho
+                          else "Listo, ya quedó corregido:\n" + "\n".join(textos))
+                avisar("ok", titulo, botones)
+
+            with self._en(emp):
+                self._al_terminar.setdefault((emp.clave, nombre), []).append(listo)
+                self._encolar(nombre, rapida=True)
+                self._dibujar_tandas()
+                self._actualizar_cabecera()
             self._arrancar()
+
+        def deshacer(antes: dict) -> None:
+            """Vuelve las correcciones a como estaban antes del último «Guardar»."""
+            correcciones.guardar(salida, {k: ({c: x for c, x in viejo.items() if c != "cuando"} if viejo else {})
+                                          for k, viejo in antes.items()})
+            with self._en(emp):
+                self._registro(f"Corrección a mano en «{nombre}»: se deshizo la última.")
+            aplicar([], None, None, deshecho=True)
 
         ultimo = [None]
 
@@ -1923,10 +2066,9 @@ class App(*Base):
 
         pie = ctk.CTkFrame(v, fg_color="transparent")
         pie.pack(fill="x", padx=18, pady=12)
-        ctk.CTkButton(pie, text="Guardar y rehacer la tanda", fg_color=VERDE, hover_color=VERDE_OSC,
-                      command=guardar).pack(side="right")
-        ctk.CTkButton(pie, text="Cancelar", fg_color=BLANCO, text_color=TEXTO, border_width=1,
-                      border_color=BORDE, hover_color=GRIS_CLARO, command=v.destroy).pack(side="right", padx=8)
+        b_guardar = self._boton(pie, "Guardar corrección", guardar, primario=True, ancho=200, alto=_t(44))
+        b_guardar.pack(side="right")
+        self._boton(pie, "Cerrar", v.destroy, ancho=120, alto=_t(44)).pack(side="right", padx=8)
         vigilar()
 
     # ================= buscador general =================
@@ -2599,12 +2741,15 @@ class App(*Base):
         with self._en(self.emp_trabajo):
             self._estado(f"⏹  Deteniendo «{self.trabajando}» (termina la hoja que está leyendo)…")
         for e in self.empresas.values():
-            for nombre, _ in e.cola_tandas:
+            quedan = []
+            for nombre, forzar in e.cola_tandas:
                 t = e.tandas.get(nombre)
-                if t:
+                if t and t.rapida:  # una corrección a mano no se pierde: se aplica igual (es un momento)
+                    quedan.append((nombre, forzar))
+                elif t:
                     t.estado, t.intentada = "detenida", t.firma
                     t.mensaje = "Quedó en pausa al detener. Tocá «Procesar ahora» para procesarla."
-            e.cola_tandas.clear()
+            e.cola_tandas[:] = quedan
         self._dibujar_tandas()
         self._actualizar_cabecera()
 

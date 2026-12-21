@@ -42,13 +42,34 @@ def _escribir_json(ruta: Path, datos: dict) -> None:
     tmp.replace(ruta)
 
 
-def _limpiar_salida_anterior(destino: Path, manifiesto: dict) -> None:
-    """Borra SOLO los archivos que generó este programa en la corrida anterior: los de la carpeta de
-    la tanda y sus facturas en «Facturas por día» (compartida con las otras tandas)."""
+def _nuestro(destino: Path, ruta: Path) -> bool:
+    """Está en la carpeta de la tanda o en «Facturas por día» (compartida con las otras tandas)."""
     por_dia = (destino.parent / POR_DIA).resolve()
-    for rel in manifiesto.get("archivos", []):
+    return destino.resolve() in ruta.parents or por_dia in ruta.parents
+
+
+def _pdf_previos(destino: Path, manifiesto: dict) -> dict[str, str]:
+    """{ruta absoluta: huella} de los PDF que armó la corrida anterior y siguen ahí (se pueden reusar)."""
+    previos = {}
+    for rel, h in (manifiesto.get("huellas") or {}).items():
         ruta = (destino / rel).resolve()
-        if (destino.resolve() in ruta.parents or por_dia in ruta.parents) and ruta.is_file():
+        if _nuestro(destino, ruta) and ruta.is_file():
+            previos[str(ruta)] = h
+    return previos
+
+
+def _limpiar_salida_anterior(destino: Path, manifiesto: dict, conservar: set[str] = frozenset()) -> None:
+    """Borra SOLO los archivos que generó este programa en la corrida anterior: los de la carpeta de
+    la tanda y sus facturas en «Facturas por día» (compartida con las otras tandas). Los de `conservar`
+    (PDF que se pueden reusar) quedan: los que al final no se usen se borran con `_borrar`."""
+    _borrar(destino, [destino / rel for rel in manifiesto.get("archivos", [])
+                      if str((destino / rel).resolve()) not in conservar])
+
+
+def _borrar(destino: Path, rutas) -> None:
+    for r in rutas:
+        ruta = Path(r).resolve()
+        if _nuestro(destino, ruta) and ruta.is_file():
             ruta.unlink()
     for base in (destino, destino.parent / POR_DIA):
         if base.is_dir():
@@ -172,10 +193,17 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
     agregados.unir_con_otras_tandas(res, salida, lote, entrada, _facturas_de_otras_tandas(salida, lote), aviso)
     ordenar_grupos(res)  # el nombre del cliente o la fecha pudieron completarse recién
 
+    # Los PDF que no cambian no se reescriben (corregir una factura rearma solo lo que toca). Las facturas con
+    # hojas agregadas desde otras tandas se reescriben siempre: su PDF no es solo lo de esta tanda.
+    previos = _pdf_previos(destino, manifiesto) if manifiesto and not forzar else {}
     if manifiesto:
-        _limpiar_salida_anterior(destino, manifiesto)
+        _limpiar_salida_anterior(destino, manifiesto, conservar=set(previos))
     destino.mkdir(parents=True, exist_ok=True)
-    rutas = exportar(res, entrada, destino)
+    duenas = {n for n, e in agregados.leer(salida).items() if e.get("tanda") == lote}
+    rutas = exportar(res, entrada, destino, previos=previos, no_reusar=duenas)
+    _borrar(destino, rutas["sobrantes"])  # PDF de la corrida anterior que ya no van
+    if rutas["reusados"]:
+        aviso(f"  Se rearmaron {rutas['escritos']} PDF; {rutas['reusados']} no cambiaron y quedaron como estaban.")
     # Solo lo de esta tanda (una factura escaneada otra vez apunta al PDF de la tanda anterior).
     creados = ([rutas["grupos"][id(g)] for g in res.grupos if not g.agregado_a and id(g) in rutas["grupos"]]
                + list(set(rutas["documentos"].values())) + rutas.get("repetidas", []))
@@ -205,6 +233,7 @@ def procesar_lote(entrada: Path, salida: Path, cfg: Config, forzar: bool = False
         "agregados": {**{g.numero: g.agregado_a[0] for g in res.grupos if g.agregado_a}, **res.agregados_a_mano},
         "correcciones": correcciones.firma(datos_corr, hashes),
         "clientes": nombres,
+        "huellas": {Path(os.path.relpath(r, destino)).as_posix(): h for r, h in rutas["huellas"].items()},
     })
     for e in entradas:
         registro.setdefault(e.hash, lote)  # queda anotada la primera tanda donde apareció

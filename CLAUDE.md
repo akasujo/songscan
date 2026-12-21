@@ -215,6 +215,13 @@ invalidar la caché.
   estilo). Al tocarlo (no mientras se procesa) corre una copia en TEMP de `actualizar.bat` (CRLF, `.gitattributes`):
   espera que se cierre la ventana, baja `bajar_e_instalar.ps1` y lo corre con la carpeta del programa; `instalar.ps1`
   vuelve a abrir el programa al final.
+- Corregir sin rehacer la tanda (1.16, pedido del usuario): «Guardar corrección» no cierra la ventana; la tanda va
+  primera en la cola (`_encolar(rapida=True)`, `Tanda.rapida`: sin «Leyendo ahora» ni vista en vivo, la tabla queda) y
+  al terminar `_fin` avisa a la ventana (`App._al_terminar`), que muestra «Listo, ya quedó corregido» con «Ver la factura»
+  y «Deshacer» (vuelve las correcciones a como estaban antes de ese guardado). Si se está leyendo otra tanda, dice que se
+  aplica apenas termine; «Detener» no borra una corrección en cola. Al rehacer una tanda solo se reescriben los PDF que
+  cambian (`exportar.Escritor`, huella de hojas en el manifiesto, `huellas`); «Rehacer» (forzar) sigue reescribiendo todo.
+  Las facturas con hojas agregadas desde otras tandas se reescriben siempre (`no_reusar`: `rearmar` cuenta sus páginas).
 - `docs/Cómo songscan lee cada factura.pdf`: explicación para el usuario (datos inventados), hecha con HTML + Playwright.
 - Código de cliente y ventana «Clientes» (1.15, pedido «buscar todos los documentos de una empresa con el código que
   está en la factura, Cencosud es 100200»): `clasificador/codigos.py`. La factura lo imprime entre paréntesis tras

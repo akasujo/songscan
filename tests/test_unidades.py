@@ -1011,3 +1011,56 @@ def test_factura_escaneada_dos_veces_en_la_tanda():
     g = Grupo("0012-00042518", copias=[hoja("a.pdf", 0, None), hoja("b.pdf", 0, None)])
     separar_repetidas(g)
     assert len(g.copias) == 2 and not g.repetidas
+
+
+def test_corregir_rearma_solo_los_pdf_que_cambian(tipos, tmp_path):
+    """Al rehacer una tanda (por ejemplo, después de una corrección a mano) los PDF que llevan las mismas hojas
+    no se reescriben; los nombres quedan iguales que en una corrida desde cero y lo que ya no va se borra."""
+    import os
+    from clasificador import correcciones
+    from clasificador.exportar import exportar
+    from clasificador.procesar import _borrar, _limpiar_salida_anterior, _pdf_previos
+    entrada, salida = tmp_path / "Escaneos", tmp_path / "Salida"
+    entrada.mkdir()
+    for n in ("1_0001.pdf", "1_0002.pdf", "1_0003.pdf", "1_0004.pdf"):
+        _pdf(entrada / n, n)
+    destino = salida / "Escaneo 2026-12-20"
+    parte = _doc("1_0004.pdf", "cencosud_parte_recepcion", "0012-00050102", n_propio="15-1", carpeta="")
+
+    def correr(paginas, manifiesto):
+        res = agrupar(paginas, tipos, PISTAS)
+        previos = _pdf_previos(destino, manifiesto) if manifiesto else {}
+        if manifiesto:
+            _limpiar_salida_anterior(destino, manifiesto, conservar=set(previos))
+        destino.mkdir(parents=True, exist_ok=True)
+        rutas = exportar(res, entrada, destino, previos=previos)
+        _borrar(destino, rutas["sobrantes"])
+        rel = lambda r: Path(os.path.relpath(r, destino)).as_posix()  # noqa: E731
+        return rutas, {"archivos": [rel(r) for r in rutas["huellas"]],
+                       "huellas": {rel(r): h for r, h in rutas["huellas"].items()}}
+
+    def hojas(numero):
+        pdf = salida / "Facturas por día" / "Sin fecha" / "Sin cliente" / f"{numero}.pdf"
+        with pymupdf.open(pdf) as d:
+            return [p.get_text().strip() for p in d]
+
+    paginas = [_fac("1_0001.pdf", "0012-00050101", carpeta=""), _fac("1_0002.pdf", "0012-00050102", carpeta=""),
+               _fac("1_0003.pdf", "0012-00050103", carpeta=""), parte]
+    rutas, man = correr(paginas, {})
+    assert rutas["escritos"] == 3 and hojas("0012-00050102") == ["1_0002.pdf", "1_0004.pdf"]
+    pdf_103 = salida / "Facturas por día" / "Sin fecha" / "Sin cliente" / "0012-00050103.pdf"
+    antes = pdf_103.stat().st_mtime_ns
+
+    # La persona corrige: el parte es de la 50101. Se rearman solo esa factura y la 50102; la 50103 no se toca.
+    correcciones.guardar(salida, {correcciones.clave(parte): {"factura": "0012-00050101"}})
+    correcciones.aplicar(paginas, correcciones.leer(salida))
+    rutas, man = correr(paginas, man)
+    assert (rutas["escritos"], rutas["reusados"]) == (2, 1)
+    assert hojas("0012-00050101") == ["1_0001.pdf", "1_0004.pdf"] and hojas("0012-00050102") == ["1_0002.pdf"]
+    assert pdf_103.stat().st_mtime_ns == antes
+
+    # Si una factura desaparece de la tanda, su PDF viejo se borra (no queda suelto ni con «(2)»).
+    rutas, man = correr(paginas[:1] + paginas[2:], man)
+    assert sorted(p.name for p in (salida / "Facturas por día").rglob("*.pdf")) == [
+        "0012-00050101.pdf", "0012-00050103.pdf"]
+    assert rutas["escritos"] == 0

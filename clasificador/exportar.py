@@ -72,6 +72,52 @@ def combinar(paginas: list[Pagina], lote: Path, destino: Path) -> None:
             d.close()
 
 
+def huella(paginas: list[Pagina]) -> str:
+    """Qué lleva un PDF de salida: cada hoja (escaneo por su hash, página y giro), en orden. Si la huella no
+    cambió, el PDF de la corrida anterior es idéntico y no hace falta volver a escribirlo."""
+    return "|".join(f"{p.hash}:{p.pagina}:{p.rotacion % 360}" for p in paginas)
+
+
+class Escritor:
+    """Elige el nombre de cada PDF y lo escribe, reusando los de la corrida anterior de la tanda.
+
+    `previos` son los PDF que armó la corrida anterior ({ruta absoluta: huella}). Se tratan como libres (igual
+    que si se hubieran borrado antes, así los nombres salen iguales que en una corrida desde cero), y si el
+    PDF que va en ese nombre lleva las mismas hojas, no se reescribe. Así, corregir una factura rearma solo
+    los PDF que cambian. Los que no se usaron quedan en `sobrantes` (para borrarlos después)."""
+
+    def __init__(self, lote: Path, previos: dict[str, str] | None = None):
+        self.lote = lote
+        # En Windows las rutas no distinguen mayúsculas: se comparan en minúscula y se guarda la original.
+        self.previos = {str(Path(k)).lower(): (k, v) for k, v in (previos or {}).items()}
+        self.usados: set[str] = set()
+        self.huellas: dict[Path, str] = {}
+        self.escritos = self.reusados = 0
+
+    def pdf(self, paginas: list[Pagina], carpeta: Path, base: str, reusar: bool = True) -> Path:
+        h = huella(paginas)
+        n = 1
+        while True:
+            ruta = carpeta / (f"{base}.pdf" if n == 1 else f"{base} ({n}).pdf")
+            k = str(ruta).lower()
+            if k not in self.usados and (k in self.previos or not ruta.exists()):
+                break
+            n += 1
+        self.usados.add(k)
+        viejo = self.previos.pop(k, (None, None))[1]  # siempre se saca: este nombre ya no es sobrante
+        if reusar and viejo == h and ruta.is_file():
+            self.reusados += 1
+        else:
+            combinar(paginas, self.lote, ruta)
+            self.escritos += 1
+        self.huellas[ruta] = h
+        return ruta
+
+    @property
+    def sobrantes(self) -> list[str]:
+        return [orig for orig, _ in self.previos.values()]
+
+
 def paginas_de_grupo(g: Grupo) -> list[Pagina]:
     out = list(g.copias)
     for d in g.documentos:
@@ -128,9 +174,14 @@ def separar_repetidas(g: Grupo) -> None:
                                f"«{REPETIDAS}».")
 
 
-def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
-    """Escribe los PDF (`salida` es la carpeta de la tanda). Devuelve {id: ruta} para el índice y la lista de archivos creados."""
-    usados: set[str] = set()
+def exportar(res: Resultado, lote: Path, salida: Path, previos: dict[str, str] | None = None,
+             no_reusar: set[str] = frozenset()) -> dict:
+    """Escribe los PDF (`salida` es la carpeta de la tanda). Devuelve {id: ruta} para el índice y la lista de archivos creados.
+
+    `previos`: los PDF de la corrida anterior de la tanda con su huella (ver `Escritor`); los que llevan las
+    mismas hojas no se reescriben. `no_reusar`: números de factura cuyo PDF se reescribe siempre (los que
+    tienen hojas agregadas desde otras tandas: el archivo no es solo lo de esta tanda)."""
+    esc = Escritor(lote, previos)
     rutas_grupo: dict[int, Path] = {}
     rutas_doc: dict[int, Path] = {}
     rutas_rep: list[Path] = []
@@ -139,21 +190,15 @@ def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
             dueña, ruta = g.agregado_a
             rutas_grupo[id(g)] = salida.parent / dueña / ruta
             # Lo escaneado ahora queda también en «Facturas repetidas» de esta tanda, para tenerlo a mano.
-            destino = nombre_libre(salida / REPETIDAS, g.numero, usados=usados)
-            combinar(paginas_de_grupo(g), lote, destino)
-            rutas_rep.append(destino)
+            rutas_rep.append(esc.pdf(paginas_de_grupo(g), salida / REPETIDAS, g.numero))
             g.observaciones.append(f"La copia de este escaneo quedó en «{REPETIDAS}».")
             continue
         separar_repetidas(g)
         if g.repetidas:
-            destino = nombre_libre(salida / REPETIDAS, g.numero, usados=usados)
-            combinar(g.repetidas, lote, destino)
-            rutas_rep.append(destino)
+            rutas_rep.append(esc.pdf(g.repetidas, salida / REPETIDAS, g.numero))
         rel = carpeta_grupo(g)
         carpeta = (salida.parent if rel.parts[0] == POR_DIA else salida) / rel
-        destino = nombre_libre(carpeta, g.numero, usados=usados)
-        combinar(paginas_de_grupo(g), lote, destino)
-        rutas_grupo[id(g)] = destino
+        rutas_grupo[id(g)] = esc.pdf(paginas_de_grupo(g), carpeta, g.numero, reusar=g.numero not in no_reusar)
     for prefijo, docs in (("Documento sin asociar", res.sin_asignar), ("Otro", res.otros)):
         # Las páginas de un mismo archivo van juntas.
         por_archivo: dict[str, list[Documento]] = {}
@@ -161,8 +206,8 @@ def exportar(res: Resultado, lote: Path, salida: Path) -> dict:
             por_archivo.setdefault(d.principal.archivo, []).append(d)
         for archivo, ds in por_archivo.items():
             paginas = [p for d in ds for p in d.paginas]
-            destino = nombre_libre(salida / OTROS, f"{prefijo} - {PurePosixPath(archivo).stem}", usados=usados)
-            combinar(paginas, lote, destino)
+            destino = esc.pdf(paginas, salida / OTROS, f"{prefijo} - {PurePosixPath(archivo).stem}")
             for d in ds:
                 rutas_doc[id(d)] = destino
-    return {"grupos": rutas_grupo, "documentos": rutas_doc, "repetidas": rutas_rep}
+    return {"grupos": rutas_grupo, "documentos": rutas_doc, "repetidas": rutas_rep, "huellas": esc.huellas,
+            "sobrantes": esc.sobrantes, "escritos": esc.escritos, "reusados": esc.reusados}
