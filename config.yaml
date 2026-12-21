@@ -24,6 +24,10 @@ carpeta_salida: C:/Escaneos_Salida
 # por si el escáner todavía los está escribiendo.
 minutos_espera: 2
 
+# Avisar en la ventana cuando hay una versión nueva del programa (solo consulta el número de
+# versión en GitHub, no manda datos). false = no consultar nunca.
+buscar_actualizaciones: true
+
 # Carpeta con los YAML del catálogo de documentos (uno por tipo).
 catalogo: catalogo
 

@@ -47,6 +47,7 @@ class Config:
     carpeta_madre: Path | None = None
     carpeta_salida: Path | None = None
     minutos_espera: float = 2
+    buscar_actualizaciones: bool = True
     empresa: str = "song"
     nombre_empresa: str = "Song"
     frases_emisor: list[str] = field(default_factory=lambda: list(FRASES_SONG))
@@ -97,6 +98,7 @@ def cargar_config(ruta: Path | None = None, empresa: str = "song") -> Config:
         carpeta_madre=Path(datos["carpeta_madre"]) if datos.get("carpeta_madre") else None,
         carpeta_salida=Path(datos["carpeta_salida"]) if datos.get("carpeta_salida") else None,
         minutos_espera=float(datos.get("minutos_espera", 2)),
+        buscar_actualizaciones=bool(datos.get("buscar_actualizaciones", True)),
         clientes={str(k).replace("-", ""): v for k, v in (datos.get("clientes") or {}).items()},
         empresa=empresa,
         nombre_empresa=str((otra or {}).get("nombre") or EMPRESAS.get(empresa, {}).get("nombre") or empresa),

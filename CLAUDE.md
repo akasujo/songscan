@@ -205,3 +205,14 @@ invalidar la caché.
   (`_bajo`, `_angosto`): tarjetas de números en una línea y columnas más finas. Sin emojis en los botones.
   1.13.1: en «Cálido» la zona de carga no tiene recuadro (con la escala de Windows las esquinas se veían cortadas):
   botón «Nueva tanda» a lo ancho y abajo «Tanda» + nombre + «Carpeta»; las pestañas Song/CALS van en grilla pareja.
+- Velocidad (1.14, pedido «¿se puede hacer más rápido?»): lo que más tarda es Tesseract. `ocr.ocr_pagina` probaba las
+  4 rotaciones salvo que aparecieran 2 frases del catálogo; ahora corta también si la primera lectura tiene
+  `DERECHA_SEGURA` (15) palabras comunes (derecha da 20-40, girada 0-5). Con hojas reales: de ~2,5 lecturas por hoja a 1 (168 hojas: 428 → 183), ~40 % menos tiempo por hoja,
+  misma rotación en todas. No cambia lo leído, así que no se subió `VERSION_ANALISIS`.
+- Actualizar desde la ventana (1.14, pedido «sin entrar a GitHub»): `clasificador/actualizar.py` consulta solo el
+  `__version__` publicado en raw.githubusercontent.com (al abrir y cada 6 h; `buscar_actualizaciones: false` lo apaga) y,
+  si hay una nueva, aparece «Actualizar a X» en el encabezado (`App._poner_boton_actualizar`, sobrevive al cambio de
+  estilo). Al tocarlo (no mientras se procesa) corre una copia en TEMP de `actualizar.bat` (CRLF, `.gitattributes`):
+  espera que se cierre la ventana, baja `bajar_e_instalar.ps1` y lo corre con la carpeta del programa; `instalar.ps1`
+  vuelve a abrir el programa al final.
+- `docs/Cómo songscan lee cada factura.pdf`: explicación para el usuario (datos inventados), hecha con HTML + Playwright.

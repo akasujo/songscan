@@ -265,10 +265,17 @@ Lo que pasó en cada corrida queda en `C:\songscan\historial.txt`.
 
 ## Actualizar el programa
 
-Cuando haya cambios nuevos en GitHub: cerrar la ventana del clasificador y, en PowerShell,
-`cd C:\songscan` y después `git pull`. Luego doble clic en `instalar.bat` (por si hay librerías
-nuevas). Las carpetas de escaneos y resultados no se tocan. Si se bajó como ZIP, bajarlo de nuevo y
-reemplazar la carpeta del programa.
+**Desde la ventana (lo más fácil):** cuando hay una versión nueva, arriba a la derecha aparece el botón
+**«Actualizar a 1.x.y»**. Al tocarlo, el programa se cierra, se abre una ventana negra que baja lo nuevo
+e instala lo que falte, y al terminar el programa se vuelve a abrir solo. Las carpetas de escaneos y
+resultados y el `config.yaml` no se tocan. Si se está procesando una tanda, pide esperar a que termine.
+
+Para saber si hay versión nueva, el programa solo consulta el número de versión publicado en GitHub (al
+abrir y cada 6 horas); no manda ningún dato. Se puede apagar con `buscar_actualizaciones: false` en
+`config.yaml`.
+
+**Otra forma:** doble clic en `Instalar songscan.bat` (hace lo mismo). Con git: cerrar el programa,
+`cd C:\songscan`, `git pull` y doble clic en `instalar.bat`.
 
 ## Si algo falla
 

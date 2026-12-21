@@ -32,7 +32,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import customtkinter as ctk
 
-from . import __version__, correcciones, reclamos, resumen, tango, temas
+from . import __version__, actualizar, correcciones, reclamos, resumen, tango, temas
 from .buscar import coincide
 from .clientes import Directorio
 from .en_vivo import Vista
@@ -323,6 +323,8 @@ class App(*Base):
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
         self._vigilar()
         self.after(150, self._revisar_mensajes)
+        if self.empresas["song"].cfg.buscar_actualizaciones and not actualizar.se_puede():
+            self.after(4000, self._buscar_version)
 
     # ================= armado de la ventana =================
     def _escala(self) -> float:
@@ -472,6 +474,7 @@ class App(*Base):
             selected_color=BLANCO, selected_hover_color=BLANCO, unselected_color=GRIS_CLARO,
             unselected_hover_color=BORDE, text_color=TEXTO)
         self.sel_estilo.set(nombres[ESTILO])
+        self._cab, self.btn_actualizar = cab, None
 
         if lateral:
             self.sel_estilo.pack(side="right", padx=(12, 0))
@@ -485,6 +488,7 @@ class App(*Base):
                 b.pack(side="right", padx=1)
                 self._adaptables.append((b, texto, medio, ancho))
             self.caja_global.pack(side="left", fill="x", expand=True, padx=(18, 14))
+        self._poner_boton_actualizar()
 
         cuerpo = ctk.CTkFrame(principal, fg_color="transparent")
         cuerpo.pack(fill="both", expand=True, padx=(28 if lateral else 22), pady=(6, 6))
@@ -1115,6 +1119,10 @@ class App(*Base):
         try:
             while True:
                 tipo, dato = self.mensajes.get_nowait()
+                if tipo == "version":
+                    self._version_nueva = dato
+                    self._poner_boton_actualizar()
+                    continue
                 if tipo == "copiado":
                     e, *resto = dato
                     with self._en(e):
@@ -2569,6 +2577,51 @@ class App(*Base):
             e.cola_tandas.clear()
         self._dibujar_tandas()
         self._actualizar_cabecera()
+
+    # ================= actualizar el programa sin entrar a GitHub =================
+    def _buscar_version(self) -> None:
+        """Consulta en segundo plano qué versión está publicada (solo el número; no se manda nada)."""
+        def hilo():
+            v = actualizar.version_publicada()
+            if actualizar.hay_nueva(v):
+                self.mensajes.put(("version", v))
+        threading.Thread(target=hilo, daemon=True).start()
+        self.after(6 * 3600 * 1000, self._buscar_version)  # si la ventana queda abierta días, vuelve a mirar
+
+    def _poner_boton_actualizar(self) -> None:
+        v = getattr(self, "_version_nueva", None)
+        if not v or getattr(self, "_cab", None) is None or not self._cab.winfo_exists():
+            return
+        if self.btn_actualizar is not None and self.btn_actualizar.winfo_exists():
+            self.btn_actualizar.configure(text=f"Actualizar a {v}")
+            return
+        self.btn_actualizar = self._boton(self._cab, f"Actualizar a {v}", self._actualizar, primario=True,
+                                     ancho=150, alto=32, chico=True)
+        self.btn_actualizar.pack(side="right", padx=(10, 0), before=self.sel_estilo)
+
+    def _actualizar(self) -> None:
+        motivo = actualizar.se_puede()
+        if motivo:
+            messagebox.showinfo(TITULO, motivo)
+            return
+        if self.trabajando:
+            messagebox.showinfo(TITULO, f"Se está procesando «{self.trabajando}». Actualizá cuando termine "
+                                        "(o tocá Detener).")
+            return
+        v = getattr(self, "_version_nueva", None) or "nueva"
+        if not messagebox.askyesno(
+                TITULO, f"Hay una versión nueva del programa ({v}; ahora tenés la {__version__}).\n\n"
+                        "El programa se cierra, se abre una ventana negra que baja lo nuevo (necesita internet) "
+                        "y al terminar se vuelve a abrir solo. Los escaneos, los resultados y la configuración "
+                        "no se tocan.\n\n¿Actualizar ahora?"):
+            return
+        try:
+            actualizar.lanzar()
+        except OSError as e:
+            messagebox.showerror(TITULO, f"No se pudo empezar la actualización: {e}")
+            return
+        self._guardar_preferencias()
+        self.destroy()
 
     def _cerrar(self) -> None:
         if self.trabajando and not messagebox.askyesno(
