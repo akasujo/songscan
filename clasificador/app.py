@@ -106,6 +106,30 @@ COLUMNAS = (  # (columna de indice.csv, título, ancho)
     ("motivo", "Problema / observación", 380),
 )
 COL_TANGO = [c for c, _, _ in COLUMNAS].index("tango")
+# Tamaños de la ventana (A− / A+): 1 es el normal. Se aplica a todo (letra, botones, recuadros y tabla).
+TAMANOS = (0.8, 0.9, 1.0, 1.1, 1.25, 1.4)
+# Paneles que se pueden ocultar con su botón: clave -> nombre para los avisos
+PLEGABLES = {"escanear": "Escaneos nuevos", "vencen": "Vencen esta semana", "mirar": "Para mirar"}
+
+
+def _apagar_relojes(w) -> None:
+    """Antes de rearmar la ventana: los cuadros de texto de customtkinter se revisan solos cada 200 ms con
+    after(). Si se destruyen con esa cuenta pendiente, su nombre en Tcl puede pasar a una función nueva y la
+    llamada cae ahí (pasó: un clic fantasma en las tarjetas de números). Se corta la vuelta: la cuenta que
+    queda no hace nada y se borra sola; recién después se destruye el cuadro (ver _rearmar)."""
+    for c in w.winfo_children():
+        _apagar_relojes(c)
+    if isinstance(w, ctk.CTkTextbox):
+        w._check_if_scrollbars_needed = lambda *a, **k: None
+
+
+def _zoom_valido(valor) -> float:
+    """El tamaño guardado, o el más cercano de TAMANOS (un preferencias.json tocado a mano no rompe nada)."""
+    try:
+        v = float(valor)
+    except (TypeError, ValueError):
+        return 1.0
+    return min(TAMANOS, key=lambda t: abs(t - v))
 FILTROS = ("Todas", "Con documentos", "Sin documentos", "Con problemas", "Con diferencias")
 
 
@@ -298,6 +322,10 @@ class App(*Base):
         self._hilo = threading.local()
         self.emp_trabajo: Empresa | None = None  # la empresa de la tanda que se está procesando
         self.auto = ctk.BooleanVar(value=pref.get("auto", True))
+        # Tamaño (A−/A+) y paneles ocultos: se recuerdan en cada PC (preferencias.json).
+        self.zoom = _zoom_valido(pref.get("tamano", 1.0))
+        ctk.set_widget_scaling(self.zoom)
+        self.ocultos: set[str] = {str(x) for x in (pref.get("ocultos") or []) if str(x) in PLEGABLES}
         self.nombre_tanda = ctk.StringVar(value=date.today().isoformat())
         self.filtro = ctk.StringVar(value="Todas")
         self.buscar = ctk.StringVar()
@@ -341,10 +369,15 @@ class App(*Base):
 
     # ================= armado de la ventana =================
     def _escala(self) -> float:
+        """Escala de Windows (para medir la pantalla y abrir ventanas del tamaño justo)."""
         try:
             return float(self._get_window_scaling()) or 1.0
         except Exception:
             return 1.0
+
+    def _escala_total(self) -> float:
+        """Escala de Windows por el tamaño elegido con A−/A+: para saber cuánto entra en la ventana."""
+        return self._escala() * self.zoom
 
     def _tamano_inicial(self) -> None:
         """La ventana se abre del tamaño que entra en el monitor (medido como lo ve el programa, con la
@@ -371,7 +404,7 @@ class App(*Base):
     def _al_cambiar_tamano(self, evento=None) -> None:
         if evento is not None and evento.widget is not self:
             return
-        ancho = self.winfo_width() / self._escala()
+        ancho = self.winfo_width() / self._escala_total()
         nivel = 0 if ancho >= 1480 else 1 if ancho >= 1200 else 2
         if hasattr(self, "lbl_detalle"):
             self.lbl_detalle.configure(wraplength=max(400, int(ancho) - (300 if nivel == 2 else 380)))
@@ -392,12 +425,13 @@ class App(*Base):
     def _estilo_tabla(self) -> None:
         st = ttk.Style(self)
         st.theme_use("clam")
-        f = tkfont.Font(family=FUENTE, size=_t(10))
+        z = getattr(self, "zoom", 1.0)  # la tabla no es de customtkinter: el tamaño A−/A+ se aplica acá
+        f = tkfont.Font(family=FUENTE, size=round(_t(10) * z))
         alto = int(f.metrics("linespace") * 2.3)
-        st.configure("F.Treeview", font=(FUENTE, _t(10)), rowheight=alto, background=BLANCO, foreground=TEXTO,
+        st.configure("F.Treeview", font=(FUENTE, round(_t(10) * z)), rowheight=alto, background=BLANCO, foreground=TEXTO,
                      fieldbackground=BLANCO, borderwidth=0, relief="flat")
         st.layout("F.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])  # sin el borde del tema
-        st.configure("F.Treeview.Heading", font=(FUENTE, _t(9), "bold"), background=BLANCO,
+        st.configure("F.Treeview.Heading", font=(FUENTE, round(_t(9) * z), "bold"), background=BLANCO,
                      foreground=GRIS, relief="flat", borderwidth=0, padding=(8, 9))
         st.map("F.Treeview", background=[("selected", SELECCION)], foreground=[("selected", TEXTO)])
         st.map("F.Treeview.Heading", background=[("active", GRIS_CLARO)])
@@ -418,7 +452,7 @@ class App(*Base):
     def _armar(self) -> None:
         """Un solo estilo, simple (1.17): arriba solo el buscador y «Configuración»; a la izquierda escanear, las
         tandas y lo que vence esta semana; a la derecha, el resultado. Todo lo demás está en «Configuración»."""
-        esc = self._escala()
+        esc = self._escala_total()
         self._bajo = self.winfo_screenheight() / esc < 700     # pantalla baja: todo más compacto
         self._angosto = self.winfo_screenwidth() / esc < 1200  # pantalla angosta: columnas más finas
         self._adaptables: list[tuple] = []  # (botón, texto completo, texto medio, ancho): se acortan en pantallas chicas
@@ -450,6 +484,22 @@ class App(*Base):
         self.btn_config = self._boton(cab, "Configuración", self._configuracion, ancho=140, alto=42)
         self.btn_config.pack(side="right", padx=(10, 0))
         self.btn_actualizar = None
+        # Tamaño de todo (A− achica, A+ agranda): se recuerda en esta PC
+        tam = ctk.CTkFrame(cab, fg_color=GRIS_CLARO, corner_radius=RADIO - 2)
+        tam.pack(side="right", padx=(10, 0))
+        self.btn_achicar = ctk.CTkButton(tam, text="A−", width=46, height=_t(36), corner_radius=RADIO - 5,
+                                         fg_color="transparent", hover_color=BORDE, text_color=TEXTO,
+                                         font=(FUENTE, _t(12), "bold"), command=lambda: self._cambiar_tamano(-1))
+        self.btn_achicar.pack(side="left", padx=(3, 0), pady=3)
+        self.btn_agrandar = ctk.CTkButton(tam, text="A+", width=46, height=_t(36), corner_radius=RADIO - 5,
+                                          fg_color="transparent", hover_color=BORDE, text_color=TEXTO,
+                                          font=(FUENTE, _t(15), "bold"), command=lambda: self._cambiar_tamano(1))
+        self.btn_agrandar.pack(side="left", padx=(0, 3), pady=3)
+        i = TAMANOS.index(self.zoom)
+        if i == 0:
+            self.btn_achicar.configure(state="disabled", text_color=GRIS)
+        if i == len(TAMANOS) - 1:
+            self.btn_agrandar.configure(state="disabled", text_color=GRIS)
 
         # Buscador general: en todas las tandas, por factura, remito, parte, RECADV, OC, cliente…
         self.caja_global = ctk.CTkEntry(
@@ -476,16 +526,21 @@ class App(*Base):
         self.zona = ctk.CTkFrame(izq, fg_color=VERDE_CLARO, border_width=1, border_color=VERDE_BORDE,
                                  corner_radius=RADIO)
         self.zona.pack(fill="x", pady=(0, 4))
-        ctk.CTkLabel(self.zona, text=("Arrastrá acá los PDF escaneados" if self.dnd else "Agregá los PDF escaneados"),
-                     font=(FUENTE, _t(13), "bold"), text_color=TEXTO, wraplength=230).pack(pady=(14, 8), padx=14)
-        fila = ctk.CTkFrame(self.zona, fg_color="transparent")
-        fila.pack(fill="x", padx=14)
+        cab_z = ctk.CTkFrame(self.zona, fg_color="transparent")
+        cab_z.pack(fill="x", padx=(14, 8), pady=8)
+        ctk.CTkLabel(cab_z, text="Escaneos nuevos", font=_titulo_f(15), text_color=TEXTO, anchor="w").pack(side="left")
+        cuerpo_z = ctk.CTkFrame(self.zona, fg_color="transparent")
+        self._boton_plegar(cab_z, "escanear", cuerpo_z, dict(fill="x", padx=4, pady=(0, 6)), fondo=VERDE_CLARO).pack(side="right")
+        ctk.CTkLabel(cuerpo_z, text=("Arrastrá acá los PDF escaneados" if self.dnd else "Agregá los PDF escaneados"),
+                     font=(FUENTE, _t(13), "bold"), text_color=TEXTO, wraplength=230).pack(pady=(0, 8), padx=10)
+        fila = ctk.CTkFrame(cuerpo_z, fg_color="transparent")
+        fila.pack(fill="x", padx=10)
         ctk.CTkLabel(fila, text="Tanda:", font=(FUENTE, _t(12)), text_color=GRIS).pack(side="left")
         ctk.CTkEntry(fila, textvariable=self.nombre_tanda, font=(FUENTE, _t(12)), height=_t(32),
                      corner_radius=max(8, RADIO - 6), border_width=1, border_color=BORDE, fg_color=BLANCO,
                      text_color=TEXTO).pack(side="left", fill="x", expand=True, padx=(6, 0))
-        botones = ctk.CTkFrame(self.zona, fg_color="transparent")
-        botones.pack(fill="x", padx=14, pady=(8, 14))
+        botones = ctk.CTkFrame(cuerpo_z, fg_color="transparent")
+        botones.pack(fill="x", padx=10, pady=(8, 8))
         botones.grid_columnconfigure((0, 1), weight=1, uniform="zona")
         self._boton(botones, "Elegir archivos", self._elegir_archivos, primario=True, ancho=10, alto=40).grid(
             row=0, column=0, sticky="ew", padx=(0, 4))
@@ -502,14 +557,18 @@ class App(*Base):
         self.caja_venc = ctk.CTkFrame(abajo, fg_color=BLANCO, corner_radius=RADIO - 4, border_width=1,
                                       border_color=BORDE)
         self.caja_venc.pack(fill="x", pady=(8, 0))
-        self.caja_venc.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(self.caja_venc, text="Vencen esta semana", font=_titulo_f(15), text_color=TEXTO,
-                     anchor="w").grid(row=0, column=0, sticky="w", padx=14, pady=(10, 0))
-        self.lbl_venc = ctk.CTkLabel(self.caja_venc, text="", font=(FUENTE, _t(12)), justify="left", anchor="w",
-                                     wraplength=190 if self._angosto else 230, text_color=GRIS)
-        self.lbl_venc.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 10))
-        self.btn_venc = self._boton(self.caja_venc, "Ver", self._vencimientos, ancho=70, alto=38)
-        self.btn_venc.grid(row=0, column=1, rowspan=2, padx=(4, 12))
+        cab_v = ctk.CTkFrame(self.caja_venc, fg_color="transparent")
+        cab_v.pack(fill="x", padx=(14, 8), pady=8)
+        ctk.CTkLabel(cab_v, text="Vencen esta semana", font=_titulo_f(15), text_color=TEXTO,
+                     anchor="w").pack(side="left")
+        cuerpo_v = ctk.CTkFrame(self.caja_venc, fg_color="transparent")
+        cuerpo_v.grid_columnconfigure(0, weight=1)
+        self._boton_plegar(cab_v, "vencen", cuerpo_v, dict(fill="x", padx=4, pady=(0, 10))).pack(side="right")
+        self.lbl_venc = ctk.CTkLabel(cuerpo_v, text="", font=(FUENTE, _t(12)), justify="left", anchor="w",
+                                     wraplength=170 if self._angosto else 210, text_color=GRIS)
+        self.lbl_venc.grid(row=0, column=0, sticky="w", padx=10)
+        self.btn_venc = self._boton(cuerpo_v, "Ver", self._vencimientos, ancho=70, alto=38)
+        self.btn_venc.grid(row=0, column=1, padx=(4, 8))
         self._mostrar_tango()
 
         self.lista = ctk.CTkScrollableFrame(izq, fg_color="transparent")
@@ -534,6 +593,75 @@ class App(*Base):
         pie.pack_propagate(False)
         self.lbl_estado = ctk.CTkLabel(pie, text="", font=(FUENTE, _t(12)), text_color=GRIS, anchor="w")
         self.lbl_estado.pack(side="left", padx=22, fill="x", expand=True)
+
+    def _boton_plegar(self, padre, clave: str, cuerpo, como: dict | None, *, fondo: str | None = None,
+                      al_cambiar=None) -> ctk.CTkButton:
+        """Botón «Ocultar» / «Mostrar» de un panel. `cuerpo` se muestra con pack(**como) o se saca; se recuerda en
+        esta PC (preferencias.json, «ocultos»)."""
+        def pintar():
+            oculto = clave in self.ocultos
+            b.configure(text="Mostrar" if oculto else "Ocultar")
+            if cuerpo is not None:
+                if oculto:
+                    cuerpo.pack_forget()
+                elif not cuerpo.winfo_manager():
+                    cuerpo.pack(**como)
+
+        def cambiar():
+            self.ocultos.symmetric_difference_update({clave})
+            self._guardar_preferencias()
+            if al_cambiar:
+                al_cambiar()  # se rearma solo (y con eso este botón)
+            else:
+                pintar()
+            self._estado(f"«{PLEGABLES[clave]}» " + ("oculto: tocá «Mostrar» para volver a verlo."
+                                                     if clave in self.ocultos else "a la vista."))
+
+        b = ctk.CTkButton(padre, text="", width=_t(78), height=_t(30), corner_radius=max(8, RADIO - 6),
+                          fg_color=fondo or BLANCO, hover_color=GRIS_CLARO, text_color=GRIS, border_width=1,
+                          border_color=BORDE, font=(FUENTE, _t(11)), command=cambiar)
+        pintar()
+        return b
+
+    def _cambiar_tamano(self, paso: int) -> None:
+        """A− / A+: achica o agranda todo y rearma la ventana sin cortar lo que se está procesando."""
+        i = TAMANOS.index(self.zoom) + paso
+        if not 0 <= i < len(TAMANOS):
+            return
+        self.zoom = TAMANOS[i]
+        self._guardar_preferencias()
+        self._rearmar()
+        self._estado(f"Tamaño {round(self.zoom * 100)} %. Queda guardado en esta computadora.")
+
+    def _rearmar(self) -> None:
+        """Arma la ventana de nuevo (p. ej. con otro tamaño). Lo que se está procesando sigue, la tanda elegida
+        y lo escrito en el buscador quedan; los cuadros abiertos quedan como estaban."""
+        for e in self.empresas.values():  # las tarjetas de las tandas se arman de nuevo
+            e.tarjetas.clear()
+        self._orden_tarjetas = None
+        consulta = self.caja_global.get()
+        elegida = {e.clave: e.seleccion for e in self.empresas.values()}  # el armado deja todo sin elegir
+        viejos = [w for w in self.winfo_children() if not isinstance(w, ctk.CTkToplevel)]
+        for w in viejos:  # se esconden ya y se destruyen cuando venció la cuenta de sus cuadros de texto
+            _apagar_relojes(w)
+            w.pack_forget()
+        self.after(600, lambda: [w.destroy() for w in viejos if w.winfo_exists()])
+        ctk.set_widget_scaling(self.zoom)
+        self._estilo_tabla()
+        self._armar()
+        for e in self.empresas.values():
+            e.seleccion = elegida[e.clave]
+        self._dibujar_tandas()
+        sel, self.seleccion = self.seleccion, None
+        self._mostrar_tanda(sel if sel in self.tandas else None)
+        tw = self.emp_trabajo.tandas.get(self.trabajando) if self.trabajando and self.emp_trabajo else None
+        if tw is not None and not tw.rapida:  # una corrección a mano no muestra «Leyendo ahora»
+            self._mostrar_banner(True)
+            if self._detener.is_set():
+                self.btn_detener.configure(state="disabled", text="Deteniendo…")
+        if consulta:
+            self.caja_global.insert(0, consulta)
+        self.after(50, self._al_cambiar_tamano)
 
     def _armar_banner(self, col) -> None:
         """Recuadro oscuro de «Leyendo ahora», arriba del resultado."""
@@ -693,7 +821,7 @@ class App(*Base):
         self.tabla = ttk.Treeview(marco, columns=[c for c, _, _ in COLUMNAS], show="headings", style="F.Treeview")
         for col, titulo, ancho in COLUMNAS:
             self.tabla.heading(col, text=titulo, command=lambda c=col: self._ordenar(c))
-            self.tabla.column(col, width=ancho, minwidth=60, anchor="e" if col == "importe" else "w",
+            self.tabla.column(col, width=round(ancho * self.zoom), minwidth=60, anchor="e" if col == "importe" else "w",
                               stretch=col == "motivo")
         self.tabla.tag_configure("Con problemas", background=AMARILLO_CLARO)
         self.tabla.tag_configure("Sin documentos", background=BLANCO)  # es lo normal para muchos clientes
@@ -738,17 +866,20 @@ class App(*Base):
                      fg_color=AMARILLO, corner_radius=12, height=_t(26)).pack(side="left", padx=10)
         ctk.CTkLabel(cab, text=("Un caso para revisar" if len(filas) == 1 else f"{len(filas)} casos para revisar"),
                      font=(FUENTE, _t(12)), text_color=GRIS).pack(side="left")
+        self._boton_plegar(cab, "mirar", None, None, al_cambiar=lambda: self._pintar_para_mirar(t)).pack(side="right")
+        if "mirar" in self.ocultos:  # oculto: queda solo el título con el contador, para no olvidarse
+            return
         alto_caso = _t(74)
-        visibles = 1 if self.winfo_height() / self._escala() < 820 else 2
+        visibles = 1 if self.winfo_height() / self._escala_total() < 820 else 2
         if len(filas) > visibles:  # todos adentro de una lista con su barra
             cajas = ctk.CTkScrollableFrame(self.para_mirar, fg_color="transparent", height=int(alto_caso * visibles))
             alto = int(alto_caso * visibles)
-            cajas._parent_canvas.configure(height=int(alto * self._escala()))  # si no, queda en 200
+            cajas._parent_canvas.configure(height=int(alto * self._escala_total()))  # si no, queda en 200
             cajas._scrollbar.configure(height=alto)  # la barra también pide 200 de alto
         else:
             cajas = ctk.CTkFrame(self.para_mirar, fg_color="transparent")
         cajas.pack(fill="x", pady=(6, 0))
-        ancho = max(260, int(self.der.winfo_width() / self._escala()) - 360) if self.der.winfo_width() > 1 else 420
+        ancho = max(260, int(self.der.winfo_width() / self._escala_total()) - 360) if self.der.winfo_width() > 1 else 420
         for i, f in enumerate(filas):
             otros = not f.get("numero")
             color, fondo = (ROJO, ROJO_CLARO) if otros else (AMARILLO, AMARILLO_CLARO)
@@ -2409,6 +2540,7 @@ class App(*Base):
     def _guardar_preferencias(self) -> None:
         song = self.empresas["song"]
         datos = {"madre": str(song.madre), "salida": str(song.salida), "auto": self.auto.get(),
+                 "tamano": self.zoom, "ocultos": sorted(self.ocultos),
                  "empresas": {e.clave: {"madre": str(e.madre), "salida": str(e.salida)}
                               for e in self.empresas.values() if e is not song}}
         PREFERENCIAS.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")

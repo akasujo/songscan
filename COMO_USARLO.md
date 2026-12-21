@@ -196,6 +196,11 @@
      mensual*, *Cuenta corriente de Tango* (cargar el Excel), *Enseñar documentos*, *Carpetas*, abrir la
      carpeta de escaneos, el *Registro técnico* y el interruptor *Procesar automáticamente*. La ventana tiene
      un solo estilo, con letra y botones grandes.
+   - **Tamaño (A− y A+)**, al lado de *Configuración*: achica o agranda todo (letra, botones y la lista de
+     facturas), de 80 % a 140 %. Lo que se está procesando sigue. Queda guardado en esa computadora.
+   - **Ocultar / Mostrar**: *Escaneos nuevos*, *Vencen esta semana* y *Para mirar* tienen un botón para
+     esconderlos y dejar más lugar a la lista. Escondido queda solo el título (en *Para mirar*, con el
+     contador, para no olvidarse); **Mostrar** lo vuelve a abrir. También se recuerda en esa computadora.
    - **`Otros`**: lo que hay que mirar a mano, con el archivo **"LEEME - Problemas de cada factura.txt"**
      que explica cada caso.
    - `indice.csv`: se abre con Excel. Tiene una fila por factura con fecha, importe, cliente, documentos y estado.

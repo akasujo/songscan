@@ -233,6 +233,14 @@ invalidar la caché.
   con FECHA_VTO de lunes a domingo, por cliente (nombre de las tandas o RAZON_SOC), con su PDF si se escaneó; recuadro
   abajo a la izquierda (`_mostrar_tango`), ventana `_vencimientos` y «VENCE ESTA SEMANA» en la columna «Tango (cobro)»,
   que pasó al lado del importe para que se vea sin correr la tabla.
+- Tamaño y paneles plegables (1.19, pedido «poder agrandar y achicar las cosas y ocultar cosas con botones»): A−/A+ en el
+  encabezado (`App._cambiar_tamano`, `TAMANOS` 0,8-1,4) usan `ctk.set_widget_scaling` y rearman la ventana (`_rearmar`;
+  la tabla ttk se agranda aparte en `_estilo_tabla` y sus columnas). No se reescala en vivo: customtkinter pierde
+  bordes y corta textos. Al rearmar, lo viejo se esconde y se destruye 600 ms después con la vuelta de sus CTkTextbox
+  cortada (`_apagar_relojes`): si no, el after() pendiente de un cuadro destruido caía en una lambda nueva con el
+  mismo nombre en Tcl (clic fantasma en las tarjetas). «Ocultar»/«Mostrar» (`_boton_plegar`, `PLEGABLES`): Escaneos
+  nuevos, Vencen esta semana y Para mirar (oculto deja el título con el contador). Las dos cosas en
+  preferencias.json («tamano», «ocultos»), por PC.
 - `docs/Cómo songscan lee cada factura.pdf`: explicación para el usuario (datos inventados), hecha con HTML + Playwright.
 - Código de cliente y ventana «Clientes» (1.15, pedido «buscar todos los documentos de una empresa con el código que
   está en la factura, Cencosud es 100200»): `clasificador/codigos.py`. La factura lo imprime entre paréntesis tras
