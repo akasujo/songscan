@@ -239,3 +239,8 @@ invalidar la caché.
   mejor (`escaneo.mejor`); igual la hoja queda con `_a_fondo` en la caché y no se relee más. No cambia la lectura
   normal: no se subió `VERSION_ANALISIS`. En la ventana, `App._releer_dudosas` encola con `forzar="dudosas"`.
   Con la salida de prueba del Drive (142 hojas): 6 releídas en ~1,5 min, una factura recuperada por QR.
+- Aviso de versión nueva (1.16.1, pedido «que avise si hay una versión disponible y actualice»): además del botón,
+  `App._ofrecer_actualizacion` pregunta con un cartel (una vez por versión y por apertura; nunca mientras se procesa
+  o hay tandas en cola: pregunta al terminar, desde el mensaje «fin»). «Sí» → `_actualizar(preguntar=False)`.
+  La versión publicada y la descarga salen de la rama main (`__init__.py` y el zip de `refs/heads/main`), no de las
+  etiquetas: que falten etiquetas en GitHub no afecta la actualización.
