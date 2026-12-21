@@ -282,8 +282,10 @@ Lo que pasó en cada corrida queda en `C:\songscan\historial.txt`.
 
 ## Actualizar el programa
 
-**Desde la ventana (lo más fácil):** cuando hay una versión nueva, arriba a la derecha aparece el botón
-**«Actualizar a 1.x.y»**. Al tocarlo, el programa se cierra, se abre una ventana negra que baja lo nuevo
+**Desde la ventana (lo más fácil):** cuando hay una versión nueva, el programa **avisa solo** con un cartel
+que pregunta «¿Actualizar ahora?» (una vez por versión cada vez que se abre; si se está procesando, pregunta
+al terminar). Si se contesta «No», arriba a la derecha queda el botón **«Actualizar a 1.x.y»** para hacerlo
+después. Al aceptar, el programa se cierra, se abre una ventana negra que baja lo nuevo
 e instala lo que falte, y al terminar el programa se vuelve a abrir solo. Las carpetas de escaneos y
 resultados y el `config.yaml` no se tocan. Si se está procesando una tanda, pide esperar a que termine.
 

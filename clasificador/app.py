@@ -1163,6 +1163,7 @@ class App(*Base):
                 if tipo == "version":
                     self._version_nueva = dato
                     self._poner_boton_actualizar()
+                    self.after(500, self._ofrecer_actualizacion)
                     continue
                 if tipo == "copiado":
                     e, *resto = dato
@@ -1202,6 +1203,8 @@ class App(*Base):
                 self._vivo_cambio = True
         elif tipo == "fin":
             self._fin(*dato)
+            if not self.trabajando and not self.cola_pendiente():
+                self.after(1500, self._ofrecer_actualizacion)  # avisó mientras procesaba: pregunta al terminar
 
     def _refrescar_vivo(self, t: Tanda) -> None:
         """Actualiza los números y la tabla sin perder lo elegido ni lo escrito en el buscador."""
@@ -3109,7 +3112,28 @@ class App(*Base):
                                      ancho=150, alto=32, chico=True)
         self.btn_actualizar.pack(side="right", padx=(10, 0), before=self.sel_estilo)
 
-    def _actualizar(self) -> None:
+    def cola_pendiente(self) -> bool:
+        return any(e.cola_tandas for e in self.empresas.values())
+
+    def _ofrecer_actualizacion(self) -> None:
+        """Si hay una versión nueva, pregunta una vez (por versión y por vez que se abre el programa) si se
+        actualiza ahora, para no depender de que alguien vea el botón. Mientras se procesa no molesta:
+        pregunta al terminar. Si dice que no, el botón «Actualizar a X» queda arriba."""
+        v = getattr(self, "_version_nueva", None)
+        if not v or v == getattr(self, "_ofrecida", None) or actualizar.se_puede():
+            return
+        if self.trabajando or self.cola_pendiente():
+            return
+        self._ofrecida = v
+        if messagebox.askyesno(
+                TITULO, f"Hay una versión nueva del programa: la {v} (ahora tenés la {__version__}).\n\n"
+                        "Si tocás «Sí», el programa se cierra, se abre una ventana negra que baja lo nuevo "
+                        "(necesita internet) y al terminar se vuelve a abrir solo. Los escaneos, los resultados "
+                        "y la configuración no se tocan.\n\n¿Actualizar ahora?\n"
+                        f"(Si tocás «No», podés hacerlo después con el botón «Actualizar a {v}» de arriba.)"):
+            self._actualizar(preguntar=False)
+
+    def _actualizar(self, preguntar: bool = True) -> None:
         motivo = actualizar.se_puede()
         if motivo:
             messagebox.showinfo(TITULO, motivo)
@@ -3119,7 +3143,7 @@ class App(*Base):
                                         "(o tocá Detener).")
             return
         v = getattr(self, "_version_nueva", None) or "nueva"
-        if not messagebox.askyesno(
+        if preguntar and not messagebox.askyesno(
                 TITULO, f"Hay una versión nueva del programa ({v}; ahora tenés la {__version__}).\n\n"
                         "El programa se cierra, se abre una ventana negra que baja lo nuevo (necesita internet) "
                         "y al terminar se vuelve a abrir solo. Los escaneos, los resultados y la configuración "
