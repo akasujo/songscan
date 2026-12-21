@@ -1,8 +1,7 @@
-"""Estilos de la ventana (1.13): «Grande» y «Cálido». Sin tkinter, para poder probarlos.
+"""Colores y letras de la ventana. Sin tkinter, para poder probarlos (contraste).
 
-Cada estilo es un juego de colores y letras con los mismos nombres que usa `app.py` (VERDE es el color
-de acento aunque en «Cálido» sea terracota; OK es el color de «todo bien»). El usuario elige el estilo
-en la ventana y queda guardado en preferencias.json («estilo»).
+Hubo dos estilos para elegir («Grande» y «Cálido», 1.13); desde la 1.17 queda uno solo, el de letra grande,
+con los mismos nombres que usa `app.py` (VERDE es el color de acento; OK, el de «todo bien»).
 """
 from __future__ import annotations
 
@@ -28,28 +27,6 @@ TEMAS: dict[str, dict] = {
         "FUENTE_TITULO": "Bahnschrift SemiBold", "PESO_TITULO": "normal",
         "LETRA": 1.1,       # tamaño de letra relativo
         "RADIO": 16,        # esquinas
-        "LATERAL_ARMADO": False,  # las secciones van arriba, en el encabezado
-    },
-    # Crema y terracota, títulos con serifa, barra lateral, el avance abajo como un recuadro flotante.
-    "calido": {
-        "nombre": "Cálido",
-        "FONDO": "#faf9f5", "BLANCO": "#ffffff", "LATERAL": "#f3f1ea",
-        "TEXTO": "#141413", "GRIS": "#5e5d59", "GRIS_CLARO": "#ebe9e1", "BORDE": "#e3e0d6",
-        "VERDE": "#a34d2a", "VERDE_OSC": "#843d20", "VERDE_CLARO": "#f8ece4", "VERDE_BORDE": "#ecc9b6",
-        "SELECCION": "#f1e7dd",
-        "OK": "#4a5a36", "OK_CLARO": "#eef1e6",
-        "AMARILLO": "#7d5200", "AMARILLO_CLARO": "#fbf3e0",
-        "ROJO": "#a8261b", "ROJO_CLARO": "#fbeeec", "ROJO_OSC": "#861d14",
-        "AZUL": "#2f5f9e", "AZUL_CLARO": "#edf2f8",
-        "VIOLETA": "#6b4d9e", "VIOLETA_CLARO": "#f2eef8",
-        "BANNER": "#ffffff", "BANNER_TEXTO": "#141413", "BANNER_SUB": "#5e5d59",
-        "BANNER_BARRA": "#d97757", "BANNER_PISTA": "#e8e6dc", "BANNER_BOTON": "#141413",
-        "BANNER_BOTON_TEXTO": "#faf9f5",
-        "PILL": "#ffffff", "PILL_TEXTO": "#141413",
-        "FUENTE_TITULO": "Georgia", "PESO_TITULO": "normal",
-        "LETRA": 1.0,
-        "RADIO": 12,
-        "LATERAL_ARMADO": True,  # barra lateral con tandas y secciones
     },
 }
 

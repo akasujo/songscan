@@ -60,15 +60,15 @@
    - **Arrastrar los PDF (o una carpeta entera) a la ventana**, o usar *Elegir archivos…*. Se copian a
      la carpeta de escaneos (los originales no se tocan): los PDF sueltos van a la tanda del cuadro
      *Tanda* (por defecto, la fecha de hoy); una carpeta se convierte en una tanda con su nombre.
-   - Con **Procesar automáticamente** prendido, lo nuevo se procesa solo. Eso incluye lo que el escáner
+   - Con **Procesar automáticamente** prendido (en *Configuración*), lo nuevo se procesa solo. Eso incluye lo que el escáner
      guarde directo en la carpeta de escaneos: se espera a que los archivos dejen de cambiar unos segundos.
    - Los PDF que el escáner deja **sueltos** forman **una tanda por día de escaneo**, según la fecha con
      la que empieza el nombre del archivo: *Escaneo 2026-12-11*. No hace falta moverlos.
    - A la izquierda, cada tanda muestra su estado: *Procesando 40%*, *Lista*, *N para revisar*…
    - A la derecha, el resultado: los totales (tocando uno se filtra la lista) y las facturas.
      Rojo = con problemas, amarillo = sin documentos, violeta = diferencias para revisar. Al elegir una
-     factura se ve abajo el motivo; **doble clic abre el PDF**. Las pestañas *Problemas y avisos* y
-     *Registro* muestran el LEEME y el log.
+     factura se ve abajo el motivo; **doble clic abre el PDF**. La pestaña *Problemas y avisos* muestra el
+     LEEME. El registro técnico (el log) ya no está a la vista: se abre desde *Configuración*.
    - **✏ Corregir…** (en rojo si la tanda tiene algo para revisar; se puede usar siempre). Sirve para
      todo lo que el programa leyó o juntó mal:
      - el **número de una factura** que no se pudo leer o se leyó mal;
@@ -84,8 +84,11 @@
      El programa no deja guardar si algo está mal escrito, y pregunta si el número es dudoso: si hay
      varias facturas que terminan igual, si el número salió cortado (`2045` → ¿20451 o 20452?), si la
      factura no está escaneada, si ya existe otra con ese número o si el número había salido del código
-     QR. Antes de guardar muestra un resumen de los cambios. Al guardar, la tanda se rehace sola con la
-     anotación "asociado a mano". Si se elige una factura de otra tanda, el documento se agrega al PDF de
+     QR. Antes de guardar muestra un resumen de los cambios. Al tocar **Guardar corrección** la ventana
+     queda abierta y la corrección se aplica enseguida, sin rehacer la tanda entera (solo se rearman los PDF
+     que cambian): arriba aparece «Listo, ya quedó corregido», con **Ver la factura** y **Deshacer** (vuelve
+     todo a como estaba antes de ese guardado). Si en ese momento se está leyendo otra tanda, avisa que se
+     aplica apenas termine, y se puede cerrar la ventana. La factura queda con la anotación "asociado a mano". Si se elige una factura de otra tanda, el documento se agrega al PDF de
      esa factura. Las correcciones quedan en `.correcciones.json` de la carpeta de resultados (por el
      contenido de cada hoja: valen aunque se rehaga la tanda). **Los escaneos no se tocan.**
    - **Releer dudosas** (arriba, al lado de «Rehacer»): vuelve a leer, más despacio y con más cuidado, solo
@@ -151,8 +154,7 @@
      a medida que se leen, ya con su número, cliente, fecha e importe, ordenadas por día y cliente. Los PDF
      se arman todos juntos al terminar (así, si se detiene, no quedan archivos a medio hacer); ahí la tabla
      se completa con los documentos y los problemas de cada una.
-   - **Detener:** mientras se procesa aparece el recuadro **«Leyendo ahora»** (arriba en el estilo
-     *Grande*, abajo en *Cálido*) con la hoja que va leyendo, cuántas facturas encontró, cuánto falta y el
+   - **Detener:** mientras se procesa aparece arriba el recuadro **«Leyendo ahora»** con la hoja que va leyendo, cuántas facturas encontró, cuánto falta y el
      botón **Detener**. Corta después de la hoja que está leyendo, no toca lo que ya había en la salida,
      y las tandas que esperaban su turno quedan en pausa. Quedan como **Detenida** y no arrancan solas
      (salvo que lleguen archivos nuevos). Para seguir, elegila y tocá **Procesar ahora**: las hojas ya
@@ -182,13 +184,18 @@
      figuren en la factura (columna `remitos` del índice). La orden de compra está en la columna
      `orden_compra` y en la hoja Detalle del resumen mensual.
      Busca en todas las tandas y muestra cada factura con sus documentos y el botón para abrir el PDF.
-   - **Para mirar:** arriba de la lista de facturas aparecen solo los casos que hay que resolver (una
-     factura a revisar o una hoja que fue a Otros), con su motivo y los botones **Corregir** y **Ver PDF**.
-     Si hay más, «Ver las N» filtra la lista.
-   - **Estilo de la ventana:** arriba a la derecha se elige **Grande** (letra y botones grandes, fondo
-     claro cálido) o **Cálido** (crema y terracota, barra lateral con las tandas y las secciones). Cambia en
-     el momento, sin cerrar el programa ni cortar lo que se está procesando, y queda guardado. En
-     pantallas chicas *Cálido* deja ver más filas.
+   - **Para mirar:** arriba de la lista de facturas aparecen **todos** los casos que hay que resolver (una
+     factura a revisar o una hoja que fue a Otros), con un contador, su motivo y los botones **Corregir**
+     (abre la corrección de ese caso) y **Ver PDF**. Si no entran, se pasan con la rueda del mouse.
+   - **Vencen esta semana** (abajo a la izquierda): con la cuenta corriente de Tango cargada, dice cuántas
+     facturas sin cobrar vencen de lunes a domingo y de cuántos clientes. **Ver** las muestra por cliente, con
+     la fecha, el importe y el PDF si ya se escaneó (las que vencieron a principio de semana, en rojo). En la
+     lista de facturas, la columna *Tango (cobro)* dice «VENCE ESTA SEMANA». Las ya cobradas no aparecen.
+   - **Configuración** (arriba a la derecha): arriba quedan a la vista solo el buscador y este botón. Adentro
+     está todo lo demás, cada cosa con un renglón que dice para qué sirve: *Clientes*, *Reclamos*, *Resumen
+     mensual*, *Cuenta corriente de Tango* (cargar el Excel), *Enseñar documentos*, *Carpetas*, abrir la
+     carpeta de escaneos, el *Registro técnico* y el interruptor *Procesar automáticamente*. La ventana tiene
+     un solo estilo, con letra y botones grandes.
    - **`Otros`**: lo que hay que mirar a mano, con el archivo **"LEEME - Problemas de cada factura.txt"**
      que explica cada caso.
    - `indice.csv`: se abre con Excel. Tiene una fila por factura con fecha, importe, cliente, documentos y estado.

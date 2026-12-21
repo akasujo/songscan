@@ -222,6 +222,17 @@ invalidar la caché.
   aplica apenas termine; «Detener» no borra una corrección en cola. Al rehacer una tanda solo se reescriben los PDF que
   cambian (`exportar.Escritor`, huella de hojas en el manifiesto, `huellas`); «Rehacer» (forzar) sigue reescribiendo todo.
   Las facturas con hojas agregadas desde otras tandas se reescriben siempre (`no_reusar`: `rearmar` cuenta sus páginas).
+- Ventana más simple (1.18, aprobado por Mia, pensado para gente grande): un solo estilo (el de letra grande; se sacó
+  «Cálido», `LATERAL_ARMADO` y el selector; `temas.py` queda con uno solo para el control de contraste). Encabezado:
+  nombre, empresas, buscador y «Configuración» (`App._configuracion`: un renglón por cosa con su botón, se cierra al
+  elegir una; tiene Clientes, Reclamos, Resumen, Tango, Enseñar, Carpetas, carpeta de escaneos, `_ver_registro` y el
+  interruptor «Procesar automáticamente»). La pestaña «Registro» ya no se ve (`txt_registro` sigue armado, sin
+  mostrar). «Para mirar» muestra todos los casos con contador, en una lista con barra si no entran; «Corregir» de un
+  caso abre `_corregir(fila)`. «Vencen esta semana» (`clasificador/vencimientos.py`, sin tkinter, probado en
+  `tests/test_vencimientos.py`): facturas de la cuenta corriente de Tango sin cobrar (estado distinto de «Imputada»)
+  con FECHA_VTO de lunes a domingo, por cliente (nombre de las tandas o RAZON_SOC), con su PDF si se escaneó; recuadro
+  abajo a la izquierda (`_mostrar_tango`), ventana `_vencimientos` y «VENCE ESTA SEMANA» en la columna «Tango (cobro)»,
+  que pasó al lado del importe para que se vea sin correr la tabla.
 - `docs/Cómo songscan lee cada factura.pdf`: explicación para el usuario (datos inventados), hecha con HTML + Playwright.
 - Código de cliente y ventana «Clientes» (1.15, pedido «buscar todos los documentos de una empresa con el código que
   está en la factura, Cencosud es 100200»): `clasificador/codigos.py`. La factura lo imprime entre paréntesis tras
